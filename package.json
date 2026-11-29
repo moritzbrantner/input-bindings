@@ -43,7 +43,7 @@
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "@storybook/react-vite": "10.6.9",
     "@testing-library/dom": "10.4.2",
-    "@types/node": "26.6.10",
+    "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "oxfmt": "0.80.0",
