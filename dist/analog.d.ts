@@ -56,6 +56,10 @@ export declare function normalizeAxis1D(value: number): number;
 export declare function normalizeAxis2D(value: Axis2D): Axis2D;
 export declare function applyAxis1DDeadzone(value: number, deadzone: number): number;
 export declare function applyAxis2DDeadzone(value: Axis2D, deadzone: number): Axis2D;
+/** Power response after deadzone remapping. Invalid exponents keep the linear response. */
+export declare function applyAxis1DCurve(value: number, exponent: number): number;
+/** Curve the magnitude without distorting stick direction. */
+export declare function applyAxis2DCurve(value: Axis2D, exponent: number): Axis2D;
 export declare function scaleAxis1D(value: number, sensitivity: number): number;
 export declare function scaleAxis2D(value: Axis2D, sensitivity: number): Axis2D;
 export declare function smoothAxis1D(previous: number, next: number, response: number): number;
