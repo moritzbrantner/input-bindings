@@ -118,3 +118,17 @@ test("analog processors provide remapped deadzones, smoothing, and orientation r
   assert.ok(Math.abs(rotated.x) < 1e-12);
   assert.ok(Math.abs(rotated.y - 1) < 1e-12);
 });
+
+test("source and action identifiers cannot collide across a delimiter", () => {
+  const axes = new AnalogInputController({
+    actions: [
+      { id: "c", kind: "axis1D" },
+      { id: "b\0c", kind: "axis1D" },
+    ],
+  });
+  axes.setAxis1D("a\0b", "c", 0.25);
+  axes.setAxis1D("a", "b\0c", 0.5);
+  assert.equal(axes.value("c"), 0.25);
+  axes.clearSource("a\0b");
+  assert.equal(axes.value("b\0c"), 0.5);
+});

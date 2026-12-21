@@ -63,7 +63,9 @@ Games often sample input on a fixed simulation tick instead of reacting to each 
 
 Continuous input is a sibling runtime path, not another `InputStroke` variant. The discrete resolver remains authoritative for keys, buttons, chords, conflict ranking, and press/release lifecycle. Analog sources instead publish normalized `Axis1D` or `Axis2D` values directly to semantic analog action ids.
 
-The TypeScript `AnalogInputController` owns only normalization, stable multi-source aggregation, and source release/reset behavior. Multiple sources for one semantic axis are combined in source-id order and clamped to the normalized range, so touch look and gyroscope look can contribute to the same `game.look` channel without either adapter knowing application camera behavior.
+The Rust and TypeScript implementations of `AnalogInputController` own only normalization, stable multi-source aggregation, and source release/reset behavior. Multiple sources for one semantic axis are combined in UTF-16 code-unit order by source id and clamped to the normalized range, so touch look and gyroscope look can contribute to the same `game.look` channel without either adapter knowing application camera behavior.
+
+`fixtures/analog-gamepad.json` replays the same frames in both runtimes. Each binding samples pads in caller order. A disconnect clears missing sources in first-seen order after the connected pads have updated. Digital strokes use sorted stroke identities and only dispatch on edges. Axis presses include the threshold and release at or below the deadzone.
 
 Consumers remain authoritative for what an analog action means and when a source is enabled. A game may interpret `game.move` as a movement vector and `game.look` as camera angular velocity; this repository does not integrate position, rotate a camera, or invent gameplay context. Adapters should be attached/detached when the consumer's context permits them rather than adding a second hidden context resolver.
 

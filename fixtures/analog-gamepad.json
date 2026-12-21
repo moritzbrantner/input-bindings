@@ -1,0 +1,81 @@
+{
+  "registry": {
+    "actions": [
+      { "id": "jump", "title": "Jump", "allowedDevices": ["gamepad"], "defaults": [
+        { "id": "jump.pad", "action": "jump", "sequence": [{ "device": "gamepadButton", "button": 0, "threshold": 50 }] }
+      ] },
+      { "id": "right", "title": "Right", "allowedDevices": ["gamepad"], "defaults": [
+        { "id": "right.pad", "action": "right", "sequence": [{ "device": "gamepadAxis", "axis": 0, "direction": "positive", "threshold": 60, "deadzone": 20, "gamepad": 2 }] }
+      ] },
+      { "id": "left", "title": "Left", "allowedDevices": ["gamepad"], "defaults": [
+        { "id": "left.pad", "action": "left", "sequence": [{ "device": "gamepadAxis", "axis": 0, "direction": "negative", "threshold": 60, "deadzone": 20, "gamepad": 2 }] }
+      ] }
+    ]
+  },
+  "actions": [{ "id": "look", "kind": "axis2D" }, { "id": "zoom", "kind": "axis1D" }],
+  "bindings": [
+    { "action": "look", "xAxis": 1, "yAxis": 2, "invertY": true, "deadzone": 0.25, "exponent": 2, "sensitivity": 2 },
+    { "action": "zoom", "axis": 3, "gamepad": 2, "deadzone": 0.5, "exponent": 2 }
+  ],
+  "steps": [
+    {
+      "op": "set", "source": "mouse", "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": 0 },
+      "analog": [{ "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": 0 }, "sourceIds": ["mouse"], "reason": "update" }]
+    },
+    {
+      "op": "poll", "pads": [{ "index": 2, "buttons": [{ "value": 0.5 }], "axes": [0.6, 0, 0.625, -0.75] }],
+      "digital": [["right", "press"], ["jump", "press"]],
+      "analog": [
+        { "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": -0.5 }, "sourceIds": ["gamepad:2:0", "mouse"], "reason": "update" },
+        { "action": "zoom", "kind": "axis1D", "value": -0.25, "sourceIds": ["gamepad:2:1"], "reason": "update" }
+      ]
+    },
+    {
+      "op": "poll", "pads": [
+        { "index": 2, "buttons": [{ "value": 0.8 }], "axes": [0.4, 0, 0.625, -0.75] },
+        { "index": 1, "buttons": [{ "value": 0, "pressed": true }], "axes": [-1, 0.625, 0, 1] }
+      ],
+      "analog": [{ "action": "look", "kind": "axis2D", "value": { "x": 0.75, "y": -0.5 }, "sourceIds": ["gamepad:1:0", "gamepad:2:0", "mouse"], "reason": "update" }]
+    },
+    {
+      "op": "poll", "pads": [
+        { "index": 1, "buttons": [{ "value": 0, "pressed": true }], "axes": [-1, 0.625] },
+        { "index": 2, "buttons": [], "axes": [0.2, 0, 0.625, -0.75] }
+      ],
+      "digital": [["right", "release"]]
+    },
+    {
+      "op": "poll", "pads": [{ "index": 2, "buttons": [{ "value": 1 }], "axes": [-0.6, 0, 0.625, -0.75] }],
+      "digital": [["left", "press"]],
+      "analog": [{ "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": -0.5 }, "sourceIds": ["gamepad:2:0", "mouse"], "reason": "release" }]
+    },
+    {
+      "op": "poll", "pads": [],
+      "digital": [["left", "release"], ["jump", "release"]],
+      "analog": [
+        { "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": 0 }, "sourceIds": ["mouse"], "reason": "release" },
+        { "action": "zoom", "kind": "axis1D", "value": 0, "sourceIds": [], "reason": "release" }
+      ]
+    },
+    {
+      "op": "set", "source": "Z", "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": 0 },
+      "analog": [{ "action": "look", "kind": "axis2D", "value": { "x": 0.5, "y": 0 }, "sourceIds": ["Z", "mouse"], "reason": "update" }]
+    },
+    {
+      "op": "clear", "source": "mouse",
+      "analog": [{ "action": "look", "kind": "axis2D", "value": { "x": 0.25, "y": 0 }, "sourceIds": ["Z"], "reason": "release" }]
+    },
+    {
+      "op": "set", "source": "Z", "action": "zoom", "kind": "axis1D", "value": 3,
+      "analog": [{ "action": "zoom", "kind": "axis1D", "value": 1, "sourceIds": ["Z"], "reason": "update" }]
+    },
+    {
+      "op": "reset",
+      "analog": [
+        { "action": "look", "kind": "axis2D", "value": { "x": 0, "y": 0 }, "sourceIds": [], "reason": "reset" },
+        { "action": "zoom", "kind": "axis1D", "value": 0, "sourceIds": [], "reason": "reset" }
+      ]
+    },
+    { "op": "reset" }
+  ]
+}
