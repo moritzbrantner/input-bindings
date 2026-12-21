@@ -5,7 +5,7 @@ export * from "./multi-pointer.js";
 export * from "./pointer-stroke.js";
 export * from "./press-gesture.js";
 import { inputStrokeIdentity, } from "@moritzbrantner/input-bindings";
-import { applyAxis1DDeadzone, applyAxis2DDeadzone, } from "@moritzbrantner/input-bindings-runtime";
+import { applyAxis1DCurve, applyAxis2DCurve, scaleAxis1D, scaleAxis2D, applyAxis1DDeadzone, applyAxis2DDeadzone, } from "@moritzbrantner/input-bindings-runtime";
 const GAMEPAD_ACTIVITY_THRESHOLD = 0.5;
 const DEFAULT_GAMEPAD_DEADZONE = 0.15;
 const MODIFIER_ONLY_KEYS = new Set(["Alt", "AltGraph", "Control", "Meta", "Shift"]);
@@ -335,11 +335,15 @@ export function attachGamepadRuntime(controller, options = {}) {
                 analogSources.set(sourceId, binding.action);
                 const deadzone = binding.deadzone ?? DEFAULT_GAMEPAD_DEADZONE;
                 if ("axis" in binding) {
-                    analog.setAxis1D(sourceId, binding.action, applyAxis1DDeadzone(finiteAxis(gamepad.axes[binding.axis]), deadzone));
+                    const value = applyAxis1DDeadzone(finiteAxis(gamepad.axes[binding.axis]), deadzone);
+                    const curved = binding.exponent === undefined ? value : applyAxis1DCurve(value, binding.exponent);
+                    analog.setAxis1D(sourceId, binding.action, scaleAxis1D(curved, binding.sensitivity ?? 1));
                 }
                 else {
                     const y = finiteAxis(gamepad.axes[binding.yAxis]);
-                    analog.setAxis2D(sourceId, binding.action, applyAxis2DDeadzone({ x: finiteAxis(gamepad.axes[binding.xAxis]), y: binding.invertY ? -y : y }, deadzone));
+                    const value = applyAxis2DDeadzone({ x: finiteAxis(gamepad.axes[binding.xAxis]), y: binding.invertY ? -y : y }, deadzone);
+                    const curved = binding.exponent === undefined ? value : applyAxis2DCurve(value, binding.exponent);
+                    analog.setAxis2D(sourceId, binding.action, scaleAxis2D(curved, binding.sensitivity ?? 1));
                 }
             }
         });
@@ -435,7 +439,7 @@ function gamepadTriggers(bindings) {
             }
         }
     }
-    return [...result.values()].sort((left, right) => inputStrokeIdentity(left).localeCompare(inputStrokeIdentity(right)));
+    return [...result.keys()].sort().map((id) => result.get(id));
 }
 function defaultFrameScheduler(globals) {
     if (globals.requestAnimationFrame && globals.cancelAnimationFrame) {

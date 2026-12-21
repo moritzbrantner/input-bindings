@@ -104,6 +104,10 @@ export type GamepadAnalogBinding = {
     gamepad?: number;
     /** Radial (axis2D) or axial (axis1D) dead zone in the normalized 0..1 range. Defaults to 0.15. */
     deadzone?: number;
+    /** Positive power applied to magnitude after deadzone remapping. Defaults to linear. */
+    exponent?: number;
+    /** Multiplier after the response curve. Defaults to one. */
+    sensitivity?: number;
 } & ({
     axis: number;
 } | {
