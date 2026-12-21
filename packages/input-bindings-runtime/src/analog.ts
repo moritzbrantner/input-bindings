@@ -37,13 +37,6 @@ export type AnalogInputControllerOptions = {
 
 type AnalogValue = number | Axis2D;
 
-type SourceContribution = {
-  sourceId: string;
-  action: string;
-  kind: AnalogActionKind;
-  value: AnalogValue;
-};
-
 const ZERO_AXIS_2D: Axis2D = { x: 0, y: 0 };
 
 /**
@@ -57,7 +50,7 @@ const ZERO_AXIS_2D: Axis2D = { x: 0, y: 0 };
 export class AnalogInputController {
   private readonly actions: ReadonlyMap<string, AnalogActionDefinition>;
   private readonly onDispatch: ((dispatch: AnalogDispatch) => void) | undefined;
-  private readonly contributions = new Map<string, SourceContribution>();
+  private readonly contributions = new Map<string, Map<string, AnalogValue>>();
   private readonly lastValues = new Map<string, AnalogValue>();
 
   constructor(options: AnalogInputControllerOptions) {
@@ -70,6 +63,7 @@ export class AnalogInputController {
         throw new Error(`Duplicate analog action id: ${action.id}`);
       }
       actions.set(action.id, structuredClone(action));
+      this.contributions.set(action.id, new Map());
     }
     this.actions = actions;
     this.onDispatch = options.onDispatch;
@@ -78,53 +72,40 @@ export class AnalogInputController {
   setAxis1D(sourceId: string, action: string, value: number): AnalogAxis1DDispatch | undefined {
     this.assertSourceId(sourceId);
     this.assertActionKind(action, "axis1D");
-    this.contributions.set(contributionKey(sourceId, action), {
-      sourceId,
-      action,
-      kind: "axis1D",
-      value: normalizeAxis1D(value),
-    });
+    this.contributions.get(action)?.set(sourceId, normalizeAxis1D(value));
     return this.emitIfChanged(action, "update") as AnalogAxis1DDispatch | undefined;
   }
 
   setAxis2D(sourceId: string, action: string, value: Axis2D): AnalogAxis2DDispatch | undefined {
     this.assertSourceId(sourceId);
     this.assertActionKind(action, "axis2D");
-    this.contributions.set(contributionKey(sourceId, action), {
-      sourceId,
-      action,
-      kind: "axis2D",
-      value: normalizeAxis2D(value),
-    });
+    this.contributions.get(action)?.set(sourceId, normalizeAxis2D(value));
     return this.emitIfChanged(action, "update") as AnalogAxis2DDispatch | undefined;
   }
 
   clearSource(sourceId: string, action?: string): AnalogDispatch[] {
     this.assertSourceId(sourceId);
-    const affected = new Set<string>();
-    for (const [key, contribution] of this.contributions) {
-      if (contribution.sourceId !== sourceId) {
-        continue;
+    const affected: string[] = [];
+    for (const [id, sources] of this.contributions) {
+      if ((action === undefined || action === id) && sources.delete(sourceId)) {
+        affected.push(id);
       }
-      if (action !== undefined && contribution.action !== action) {
-        continue;
-      }
-      this.contributions.delete(key);
-      affected.add(contribution.action);
     }
-
-    return [...affected].sort().flatMap((actionId) => {
+    return affected.sort().flatMap((actionId) => {
       const dispatch = this.emitIfChanged(actionId, "release");
       return dispatch ? [dispatch] : [];
     });
   }
 
   reset(): AnalogDispatch[] {
-    const actions = [
-      ...new Set([...this.contributions.values()].map((entry) => entry.action)),
-    ].sort();
-    this.contributions.clear();
-    return actions.flatMap((action) => {
+    const actions: string[] = [];
+    for (const [id, sources] of this.contributions) {
+      if (sources.size > 0) {
+        sources.clear();
+        actions.push(id);
+      }
+    }
+    return actions.sort().flatMap((action) => {
       const dispatch = this.emitIfChanged(action, "reset");
       return dispatch ? [dispatch] : [];
     });
@@ -190,28 +171,27 @@ export class AnalogInputController {
     action: string,
     kind: AnalogActionKind,
   ): { value: AnalogValue; sourceIds: string[] } {
-    const entries = [...this.contributions.values()]
-      .filter((entry) => entry.action === action && entry.kind === kind)
-      .sort((left, right) => left.sourceId.localeCompare(right.sourceId));
-    const sourceIds = entries
-      .filter((entry) => !isZeroValue(entry.value))
-      .map((entry) => entry.sourceId);
-
-    if (kind === "axis1D") {
-      return {
-        value: normalizeAxis1D(entries.reduce((sum, entry) => sum + (entry.value as number), 0)),
-        sourceIds,
-      };
+    const sources = this.contributions.get(action);
+    const sourceIds: string[] = [];
+    let x = 0;
+    let y = 0;
+    if (sources) {
+      // The default UTF-16 order matches Rust's code_unit_order across locales.
+      for (const id of [...sources.keys()].sort()) {
+        const value = sources.get(id);
+        if (value === undefined || isZeroValue(value)) {
+          continue;
+        }
+        sourceIds.push(id);
+        if (typeof value === "number") {
+          x += value;
+        } else {
+          x += value.x;
+          y += value.y;
+        }
+      }
     }
-
-    const sum = entries.reduce(
-      (value, entry) => ({
-        x: value.x + (entry.value as Axis2D).x,
-        y: value.y + (entry.value as Axis2D).y,
-      }),
-      { ...ZERO_AXIS_2D },
-    );
-    return { value: normalizeAxis2D(sum), sourceIds };
+    return { value: kind === "axis1D" ? normalizeAxis1D(x) : normalizeAxis2D({ x, y }), sourceIds };
   }
 }
 
@@ -257,6 +237,23 @@ export function applyAxis2DDeadzone(value: Axis2D, deadzone: number): Axis2D {
   };
 }
 
+/** Power response after deadzone remapping. Invalid exponents keep the linear response. */
+export function applyAxis1DCurve(value: number, exponent: number): number {
+  const x = normalizeAxis1D(value);
+  return Number.isFinite(exponent) && exponent > 0 ? Math.sign(x) * Math.abs(x) ** exponent : x;
+}
+
+/** Curve the magnitude without distorting stick direction. */
+export function applyAxis2DCurve(value: Axis2D, exponent: number): Axis2D {
+  const { x, y } = normalizeAxis2D(value);
+  const magnitude = Math.hypot(x, y);
+  if (magnitude === 0 || exponent === 1 || !Number.isFinite(exponent) || exponent <= 0) {
+    return { x, y };
+  }
+  const response = Math.min(1, magnitude) ** exponent;
+  return { x: (x / magnitude) * response, y: (y / magnitude) * response };
+}
+
 export function scaleAxis1D(value: number, sensitivity: number): number {
   const scale = Number.isFinite(sensitivity) ? sensitivity : 1;
   return normalizeAxis1D(value * scale);
@@ -291,10 +288,6 @@ export function rotateAxis2D(value: Axis2D, degrees: number): Axis2D {
     x: value.x * cos - value.y * sin,
     y: value.x * sin + value.y * cos,
   });
-}
-
-function contributionKey(sourceId: string, action: string): string {
-  return `${sourceId}\u0000${action}`;
 }
 
 function analogValueEquals(left: AnalogValue, right: AnalogValue): boolean {

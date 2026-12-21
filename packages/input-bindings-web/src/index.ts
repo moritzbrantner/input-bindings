@@ -16,6 +16,10 @@ import {
   type WheelStroke,
 } from "@moritzbrantner/input-bindings";
 import {
+  applyAxis1DCurve,
+  applyAxis2DCurve,
+  scaleAxis1D,
+  scaleAxis2D,
   applyAxis1DDeadzone,
   applyAxis2DDeadzone,
   type AnalogInputController,
@@ -134,6 +138,10 @@ export type GamepadAnalogBinding = {
   gamepad?: number;
   /** Radial (axis2D) or axial (axis1D) dead zone in the normalized 0..1 range. Defaults to 0.15. */
   deadzone?: number;
+  /** Positive power applied to magnitude after deadzone remapping. Defaults to linear. */
+  exponent?: number;
+  /** Multiplier after the response curve. Defaults to one. */
+  sensitivity?: number;
 } & ({ axis: number } | { xAxis: number; yAxis: number; invertY?: boolean });
 
 export type GamepadRuntimeAdapterOptions = {
@@ -566,21 +574,19 @@ export function attachGamepadRuntime(
         analogSources.set(sourceId, binding.action);
         const deadzone = binding.deadzone ?? DEFAULT_GAMEPAD_DEADZONE;
         if ("axis" in binding) {
-          analog.setAxis1D(
-            sourceId,
-            binding.action,
-            applyAxis1DDeadzone(finiteAxis(gamepad.axes[binding.axis]), deadzone),
-          );
+          const value = applyAxis1DDeadzone(finiteAxis(gamepad.axes[binding.axis]), deadzone);
+          const curved =
+            binding.exponent === undefined ? value : applyAxis1DCurve(value, binding.exponent);
+          analog.setAxis1D(sourceId, binding.action, scaleAxis1D(curved, binding.sensitivity ?? 1));
         } else {
           const y = finiteAxis(gamepad.axes[binding.yAxis]);
-          analog.setAxis2D(
-            sourceId,
-            binding.action,
-            applyAxis2DDeadzone(
-              { x: finiteAxis(gamepad.axes[binding.xAxis]), y: binding.invertY ? -y : y },
-              deadzone,
-            ),
+          const value = applyAxis2DDeadzone(
+            { x: finiteAxis(gamepad.axes[binding.xAxis]), y: binding.invertY ? -y : y },
+            deadzone,
           );
+          const curved =
+            binding.exponent === undefined ? value : applyAxis2DCurve(value, binding.exponent);
+          analog.setAxis2D(sourceId, binding.action, scaleAxis2D(curved, binding.sensitivity ?? 1));
         }
       }
     });
@@ -703,9 +709,7 @@ function gamepadTriggers(
       }
     }
   }
-  return [...result.values()].sort((left, right) =>
-    inputStrokeIdentity(left).localeCompare(inputStrokeIdentity(right)),
-  );
+  return [...result.keys()].sort().map((id) => result.get(id)!);
 }
 
 function defaultFrameScheduler(globals: {

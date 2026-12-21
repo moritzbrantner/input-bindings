@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { ActionRegistry } from "@moritzbrantner/input-bindings";
@@ -6,6 +7,8 @@ import {
   AnalogInputController,
   InputRuntimeController,
   type AnalogDispatch,
+  type AnalogActionDefinition,
+  type Axis2D,
   type RuntimeDispatch,
 } from "@moritzbrantner/input-bindings-runtime";
 
@@ -15,6 +18,7 @@ import {
   createActiveDeviceTracker,
   type FrameScheduler,
   type GamepadLike,
+  type GamepadAnalogBinding,
   type InputDeviceClass,
 } from "../src/index.ts";
 
@@ -352,4 +356,72 @@ test("active device tracker switches between keyboard/mouse, touch and gamepad",
   tracker.detach();
   window.emit("pointerdown", { pointerType: "touch" });
   assert.equal(tracker.current, "keyboardMouse");
+});
+
+test("shared native and browser gamepad and mixed source trace", () => {
+  type Step = (
+    | { op: "poll"; pads: GamepadLike[] }
+    | { op: "set"; source: string; action: string; kind: "axis1D"; value: number }
+    | { op: "set"; source: string; action: string; kind: "axis2D"; value: Axis2D }
+    | { op: "clear"; source: string }
+    | { op: "reset" }
+  ) & { digital?: [string, string][]; analog?: AnalogDispatch[] };
+  const fixture: {
+    registry: ActionRegistry;
+    actions: AnalogActionDefinition[];
+    bindings: GamepadAnalogBinding[];
+    steps: Step[];
+  } = JSON.parse(
+    readFileSync(new URL("../../../fixtures/analog-gamepad.json", import.meta.url), "utf8"),
+  );
+  const frames = new FakeFrames();
+  const target = new FakeTarget();
+  let pads: GamepadLike[] = [];
+  const digital: RuntimeDispatch[] = [];
+  const analog: AnalogDispatch[] = [];
+  const controller = new InputRuntimeController({
+    registry: fixture.registry,
+    getActiveContexts: () => new Set(),
+    onDispatch: (dispatch) => digital.push(dispatch),
+  });
+  const axes = new AnalogInputController({
+    actions: fixture.actions,
+    onDispatch: (dispatch) => analog.push(dispatch),
+  });
+  const detach = attachGamepadRuntime(controller, {
+    getGamepads: () => pads,
+    scheduler: frames,
+    eventTarget: target,
+    analog: { controller: axes, bindings: fixture.bindings },
+    resetOnDetach: false,
+  });
+  for (const [index, step] of fixture.steps.entries()) {
+    switch (step.op) {
+      case "poll":
+        pads = step.pads;
+        target.emit("gamepadconnected", {});
+        frames.runNext();
+        break;
+      case "set":
+        if (step.kind === "axis1D") {
+          axes.setAxis1D(step.source, step.action, step.value);
+        } else {
+          axes.setAxis2D(step.source, step.action, step.value);
+        }
+        break;
+      case "clear":
+        axes.clearSource(step.source);
+        break;
+      case "reset":
+        axes.reset();
+        break;
+    }
+    assert.deepEqual(
+      digital.splice(0).map(({ action, phase }) => [action, phase]),
+      step.digital ?? [],
+      `digital step ${index}`,
+    );
+    assert.deepEqual(analog.splice(0), step.analog ?? [], `analog step ${index}`);
+  }
+  detach();
 });

@@ -1,5 +1,7 @@
+mod analog;
 mod conflict;
 mod context_stack;
+mod gamepad;
 mod gesture;
 mod model;
 mod persistence;
@@ -59,4 +61,15 @@ pub use runtime::{
     RuntimeConsumePolicy, RuntimeDecision, RuntimeDecisionKind, RuntimeDecisionReason,
     RuntimeDispatch, RuntimeDispatchReason, RuntimeExplanation, SemanticControlSnapshot,
     SemanticControlState,
+};
+
+pub use analog::{
+    AnalogActionKind, AnalogDispatch, AnalogDispatchReason, AnalogError, AnalogInputController,
+    AnalogValue, Axis2D, apply_axis_1d_curve, apply_axis_1d_deadzone, apply_axis_2d_curve,
+    apply_axis_2d_deadzone, normalize_axis_1d, normalize_axis_2d, rotate_axis_2d, scale_axis_1d,
+    scale_axis_2d, smooth_axis_1d, smooth_axis_2d,
+};
+pub use gamepad::{
+    GamepadAnalogBinding, GamepadAnalogPoller, GamepadAxes, GamepadButton, GamepadPoller,
+    GamepadSnapshot, gamepad_stroke_active,
 };
