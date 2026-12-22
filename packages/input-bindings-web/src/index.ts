@@ -108,6 +108,10 @@ export type BrowserRuntimeAdapterOptions = {
 
 export type MouseRuntimeAdapterOptions = {
   target?: RuntimeEventTargetLike;
+  /** Its `blur` releases held buttons, whose `mouseup` may never arrive. Defaults to `window`. */
+  focusTarget?: RuntimeEventTargetLike;
+  /** Becoming hidden releases held buttons. Defaults to `document`. */
+  visibilityTarget?: VisibilityEventTargetLike;
   ignoreTextEntry?: boolean;
   stopPropagation?: boolean;
   respectDefaultPrevented?: boolean;
@@ -234,9 +238,12 @@ export function keyboardEventToStroke(
 }
 
 export function mouseEventToStroke(event: PointerEventLike): MouseButtonStroke | null {
-  if (event.defaultPrevented) {
-    return null;
-  }
+  return event.defaultPrevented ? null : mouseButtonStroke(event);
+}
+
+// The adapters pass DOM events straight through: their fields are prototype getters, so a
+// spread copy would lose the button, deltas and modifiers.
+function mouseButtonStroke(event: PointerEventLike): MouseButtonStroke | null {
   if (!Number.isInteger(event.button) || event.button < 0) {
     return null;
   }
@@ -248,9 +255,10 @@ export function mouseEventToStroke(event: PointerEventLike): MouseButtonStroke |
 }
 
 export function wheelEventToStroke(event: WheelEventLike): WheelStroke | null {
-  if (event.defaultPrevented) {
-    return null;
-  }
+  return event.defaultPrevented ? null : wheelStroke(event);
+}
+
+function wheelStroke(event: WheelEventLike): WheelStroke | null {
   const horizontal = Math.abs(event.deltaX);
   const vertical = Math.abs(event.deltaY);
   if (horizontal === 0 && vertical === 0) {
@@ -349,6 +357,14 @@ export function attachKeyboardRuntime(
 
   const eventIdentity = (event: RuntimeKeyboardEventLike) => event.code || event.key;
 
+  const release = (identity: string) => {
+    const stroke = pressedStrokes.get(identity);
+    if (stroke) {
+      pressedStrokes.delete(identity);
+      controller.handleKeyUp(stroke);
+    }
+  };
+
   const onKeyDown = (rawEvent: any) => {
     const event = rawEvent as RuntimeKeyboardEventLike;
     if (ignoreTextEntry && isTextEntryTarget(event.target)) {
@@ -356,6 +372,10 @@ export function attachKeyboardRuntime(
     }
 
     const identity = eventIdentity(event);
+    if (!event.repeat) {
+      // A fresh press of a key still recorded as down means its keyup was lost.
+      release(identity);
+    }
     const existingStroke = pressedStrokes.get(identity);
     const stroke = existingStroke ?? normalize(event);
     if (!stroke) {
@@ -380,11 +400,15 @@ export function attachKeyboardRuntime(
         ignoreComposing: false,
         respectDefaultPrevented: false,
       });
-    if (!stroke) {
-      return;
+    if (stroke) {
+      applyConsumption(event, controller.handleKeyUp(stroke));
     }
-    const decision = controller.handleKeyUp(stroke);
-    applyConsumption(event, decision);
+    if (event.key === "Meta") {
+      // macOS sends no keyup for keys released while Command is held, so none can stay held.
+      for (const held of [...pressedStrokes.keys()]) {
+        release(held);
+      }
+    }
   };
 
   const reset = (reason: string) => {
@@ -428,11 +452,16 @@ export function attachMouseRuntime(
   controller: InputRuntimeController,
   options: MouseRuntimeAdapterOptions = {},
 ): () => void {
-  const globals = globalThis as unknown as { window?: RuntimeEventTargetLike };
+  const globals = globalThis as unknown as {
+    window?: RuntimeEventTargetLike;
+    document?: VisibilityEventTargetLike;
+  };
   const target = options.target ?? globals.window;
   if (!target) {
     throw new Error("attachMouseRuntime requires a target outside a browser environment");
   }
+  const focusTarget = options.focusTarget ?? globals.window;
+  const visibilityTarget = options.visibilityTarget ?? globals.document;
   const ignoreTextEntry = options.ignoreTextEntry ?? false;
   const resetOnDetach = options.resetOnDetach ?? true;
   const pressed = new Map<number, MouseButtonStroke>();
@@ -458,7 +487,7 @@ export function attachMouseRuntime(
     if ((options.respectDefaultPrevented ?? true) && event.defaultPrevented) {
       return;
     }
-    const stroke = mouseEventToStroke({ ...event, defaultPrevented: false });
+    const stroke = mouseButtonStroke(event);
     if (!stroke) {
       return;
     }
@@ -468,8 +497,7 @@ export function attachMouseRuntime(
 
   const onMouseUp = (rawEvent: any) => {
     const event = rawEvent as PointerEventLike;
-    const stroke =
-      pressed.get(event.button) ?? mouseEventToStroke({ ...event, defaultPrevented: false });
+    const stroke = pressed.get(event.button) ?? mouseButtonStroke(event);
     pressed.delete(event.button);
     if (!stroke) {
       return;
@@ -485,7 +513,7 @@ export function attachMouseRuntime(
     if ((options.respectDefaultPrevented ?? true) && event.defaultPrevented) {
       return;
     }
-    const stroke = wheelEventToStroke({ ...event, defaultPrevented: false });
+    const stroke = wheelStroke(event);
     if (!stroke) {
       return;
     }
@@ -494,11 +522,28 @@ export function attachMouseRuntime(
     applyConsumption(event, down);
   };
 
+  const releasePressed = () => {
+    const strokes = [...pressed.values()];
+    pressed.clear();
+    for (const stroke of strokes) {
+      controller.handleInputUp(stroke);
+    }
+  };
+  const onVisibilityChange = () => {
+    if (visibilityTarget?.hidden === true || visibilityTarget?.visibilityState === "hidden") {
+      releasePressed();
+    }
+  };
+
   target.addEventListener("mousedown", onMouseDown);
   target.addEventListener("mouseup", onMouseUp);
   target.addEventListener("wheel", onWheel, { passive: false });
+  focusTarget?.addEventListener("blur", releasePressed);
+  visibilityTarget?.addEventListener("visibilitychange", onVisibilityChange);
 
   return () => {
+    focusTarget?.removeEventListener("blur", releasePressed);
+    visibilityTarget?.removeEventListener("visibilitychange", onVisibilityChange);
     target.removeEventListener("mousedown", onMouseDown);
     target.removeEventListener("mouseup", onMouseUp);
     target.removeEventListener("wheel", onWheel, { passive: false });
@@ -523,7 +568,8 @@ export function attachGamepadRuntime(
   const eventTarget =
     options.eventTarget ?? (globals as { window?: RuntimeEventTargetLike }).window;
   const resetOnDetach = options.resetOnDetach ?? true;
-  const triggers = gamepadTriggers(controller.effectiveBindings);
+  let bindingsRevision = controller.bindingsRevision;
+  let triggers = gamepadTriggers(controller.effectiveBindings);
   const active = new Map<string, GamepadButtonStroke | GamepadAxisStroke>();
   const analogSources = new Map<string, string>();
   let stopped = false;
@@ -537,6 +583,18 @@ export function attachGamepadRuntime(
     );
 
   const sample = (gamepads: readonly GamepadLike[]) => {
+    if (bindingsRevision !== controller.bindingsRevision) {
+      // The change already released every held action; keep the state of triggers that remain,
+      // so a button held across it does not press again.
+      bindingsRevision = controller.bindingsRevision;
+      triggers = gamepadTriggers(controller.effectiveBindings);
+      const remaining = new Set(triggers.map(inputStrokeIdentity));
+      for (const identity of [...active.keys()]) {
+        if (!remaining.has(identity)) {
+          active.delete(identity);
+        }
+      }
+    }
     for (const trigger of triggers) {
       const identity = inputStrokeIdentity(trigger);
       const isActive = active.has(identity);
