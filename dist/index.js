@@ -318,10 +318,8 @@ export class InputRuntimeController {
             sequence: structuredClone(sequence),
             activeContexts: contexts,
         };
-        if (!repeat) {
-            this.activate(dispatch, triggerStroke);
-        }
-        return this.emit(this.decision("dispatched", sequence, contexts, [dispatch], this.shouldConsume(true, true), {
+        const dispatches = repeat ? [dispatch] : this.activate(dispatch, triggerStroke);
+        return this.emit(this.decision("dispatched", sequence, contexts, dispatches, this.shouldConsume(true, true), {
             reason: "resolved",
             bindingIds: [resolution.bindingId],
             ...(cancelledSequence ? { cancelledSequence } : {}),
@@ -359,13 +357,13 @@ export class InputRuntimeController {
                 activeContexts: contexts,
             };
             const finalStroke = sequence.at(-1);
-            const dispatches = [dispatch];
+            let dispatches;
             if (finalStroke && this.pressedInputs.has(inputStrokeIdentity(finalStroke))) {
-                this.activate(dispatch, finalStroke);
+                dispatches = this.activate(dispatch, finalStroke);
             }
             else {
                 // The chord's last input is already up: release at once so nothing stays held.
-                dispatches.push({ ...dispatch, phase: "release", reason: "keyUp" });
+                dispatches = [dispatch, { ...dispatch, phase: "release", reason: "keyUp" }];
             }
             this.emit(this.decision("dispatched", sequence, contexts, dispatches, false, { reason: "timeoutResolved", bindingIds: [resolution.bindingId] }, resolution));
             return;
@@ -382,19 +380,36 @@ export class InputRuntimeController {
             ? resolveWithContextStack(bindings, sequence, activeContexts, contextStack)
             : resolve(bindings, sequence, activeContexts);
     }
+    /**
+     * Holds a press on its trigger input and returns the edges to dispatch. An input can go down
+     * again without an up: two keys may share an identity (`1` and numpad `1`), or the up was
+     * lost. The held press then ends first, so every press still pairs with one release.
+     */
     activate(dispatch, triggerStroke) {
         const triggerKey = inputStrokeIdentity(triggerStroke);
         const existing = this.active.get(triggerKey) ?? [];
-        if (!existing.some((activation) => activation.bindingId === dispatch.bindingId)) {
-            existing.push({
-                action: dispatch.action,
-                bindingId: dispatch.bindingId,
-                sequence: structuredClone(dispatch.sequence),
-                triggerKey,
-                activeContexts: [...dispatch.activeContexts],
-            });
-            this.active.set(triggerKey, existing);
-        }
+        const held = existing.findIndex((activation) => activation.bindingId === dispatch.bindingId);
+        const superseded = held < 0 ? [] : existing.splice(held, 1);
+        existing.push({
+            action: dispatch.action,
+            bindingId: dispatch.bindingId,
+            sequence: structuredClone(dispatch.sequence),
+            triggerKey,
+            activeContexts: [...dispatch.activeContexts],
+        });
+        this.active.set(triggerKey, existing);
+        return [
+            ...superseded.map((activation) => ({
+                action: activation.action,
+                bindingId: activation.bindingId,
+                phase: "release",
+                repeat: false,
+                reason: "keyUp",
+                sequence: activation.sequence,
+                activeContexts: dispatch.activeContexts,
+            })),
+            dispatch,
+        ];
     }
     contextStack() {
         return this.getContextStack?.().map((layer) => layer.blocksLower ? { id: layer.id, blocksLower: true } : { id: layer.id });

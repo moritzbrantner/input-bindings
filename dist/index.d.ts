@@ -129,6 +129,11 @@ export declare class InputRuntimeController {
     private scheduleTimeout;
     private flushPendingTimeout;
     private resolve;
+    /**
+     * Holds a press on its trigger input and returns the edges to dispatch. An input can go down
+     * again without an up: two keys may share an identity (`1` and numpad `1`), or the up was
+     * lost. The held press then ends first, so every press still pairs with one release.
+     */
     private activate;
     private contextStack;
     private contexts;
