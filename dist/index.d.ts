@@ -78,6 +78,10 @@ export type BrowserRuntimeAdapterOptions = {
 };
 export type MouseRuntimeAdapterOptions = {
     target?: RuntimeEventTargetLike;
+    /** Its `blur` releases held buttons, whose `mouseup` may never arrive. Defaults to `window`. */
+    focusTarget?: RuntimeEventTargetLike;
+    /** Becoming hidden releases held buttons. Defaults to `document`. */
+    visibilityTarget?: VisibilityEventTargetLike;
     ignoreTextEntry?: boolean;
     stopPropagation?: boolean;
     respectDefaultPrevented?: boolean;
