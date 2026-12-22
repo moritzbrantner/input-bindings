@@ -21,6 +21,7 @@ export class InputRuntimeController {
     compiledRegistry;
     profile;
     report;
+    revision = 0;
     getActiveContexts;
     getContextStack;
     chordTimeoutMs;
@@ -54,6 +55,10 @@ export class InputRuntimeController {
     get effectiveBindings() {
         return structuredClone(this.report.effectiveBindings);
     }
+    /** Changes with every configuration or profile update, so adapters can refresh cheaply. */
+    get bindingsRevision() {
+        return this.revision;
+    }
     get pendingSequence() {
         return structuredClone(this.pending);
     }
@@ -66,12 +71,14 @@ export class InputRuntimeController {
         this.compiledRegistry = compileActionRegistry(this.registry);
         this.profile = profile ? structuredClone(profile) : undefined;
         this.report = validateCompiledRegistry(this.compiledRegistry, this.profile);
+        this.revision += 1;
         return decision;
     }
     updateProfile(profile) {
         const decision = this.reset("profileChanged");
         this.profile = profile ? structuredClone(profile) : undefined;
         this.report = validateCompiledRegistry(this.compiledRegistry, this.profile);
+        this.revision += 1;
         return decision;
     }
     handleKeyDown(stroke, options = {}) {

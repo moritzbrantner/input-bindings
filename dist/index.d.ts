@@ -83,6 +83,7 @@ export declare class InputRuntimeController {
     private compiledRegistry;
     private profile;
     private report;
+    private revision;
     private readonly getActiveContexts;
     private readonly getContextStack;
     private readonly chordTimeoutMs;
@@ -99,6 +100,8 @@ export declare class InputRuntimeController {
     constructor(options: RuntimeControllerOptions);
     get validationReport(): RegistryValidationReport;
     get effectiveBindings(): Binding[];
+    /** Changes with every configuration or profile update, so adapters can refresh cheaply. */
+    get bindingsRevision(): number;
     get pendingSequence(): InputStroke[];
     get hasPendingChord(): boolean;
     updateConfiguration(registry: ActionRegistry, profile?: Profile): RuntimeDecision;
