@@ -742,15 +742,17 @@ impl InputRuntime {
                     sequence: sequence.clone(),
                     active_contexts: contexts.clone(),
                 };
-                if !repeat {
-                    self.activate(&dispatch, trigger_stroke);
-                }
+                let dispatches = if repeat {
+                    vec![dispatch]
+                } else {
+                    self.activate(dispatch, trigger_stroke)
+                };
                 let consumed = self.should_consume(true, true);
                 decision(
                     RuntimeDecisionKind::Dispatched,
                     sequence,
                     contexts,
-                    vec![dispatch],
+                    dispatches,
                     consumed,
                     RuntimeExplanation::new(RuntimeDecisionReason::Resolved)
                         .bindings(vec![binding_id.clone()])
@@ -794,19 +796,21 @@ impl InputRuntime {
                     sequence: sequence.clone(),
                     active_contexts: contexts.clone(),
                 };
-                let mut dispatches = vec![dispatch.clone()];
-                match sequence.last() {
+                let dispatches = match sequence.last() {
                     Some(last) if self.pressed.contains(&TriggerKey::of(last)) => {
-                        self.activate(&dispatch, last);
+                        self.activate(dispatch, last)
                     }
                     // The chord's last input is already up: release at once so nothing
                     // stays held.
-                    _ => dispatches.push(RuntimeDispatch {
-                        phase: RuntimeActionPhase::Release,
-                        reason: RuntimeDispatchReason::KeyUp,
-                        ..dispatch
-                    }),
-                }
+                    _ => vec![
+                        dispatch.clone(),
+                        RuntimeDispatch {
+                            phase: RuntimeActionPhase::Release,
+                            reason: RuntimeDispatchReason::KeyUp,
+                            ..dispatch
+                        },
+                    ],
+                };
                 let binding_ids = vec![binding_id.clone()];
                 decision(
                     RuntimeDecisionKind::Dispatched,
@@ -859,7 +863,14 @@ impl InputRuntime {
         }
     }
 
-    fn activate(&mut self, dispatch: &RuntimeDispatch, trigger_stroke: &InputStroke) {
+    /// Holds a press on its trigger input and returns the edges to dispatch. An input can go
+    /// down again without an up: two keys may share an identity (`1` and numpad `1`), or the up
+    /// was lost. The held press then ends first, so every press still pairs with one release.
+    fn activate(
+        &mut self,
+        dispatch: RuntimeDispatch,
+        trigger_stroke: &InputStroke,
+    ) -> Vec<RuntimeDispatch> {
         let trigger = TriggerKey::of(trigger_stroke);
         let index = match self.active.iter().position(|(key, _)| key == &trigger) {
             Some(index) => index,
@@ -869,16 +880,23 @@ impl InputRuntime {
             }
         };
         let activations = &mut self.active[index].1;
-        if !activations
+        let superseded = activations
             .iter()
-            .any(|activation| activation.binding_id == dispatch.binding_id)
-        {
-            activations.push(Activation {
-                action: dispatch.action.clone(),
-                binding_id: dispatch.binding_id.clone(),
-                sequence: dispatch.sequence.clone(),
-            });
-        }
+            .position(|activation| activation.binding_id == dispatch.binding_id)
+            .map(|held| activations.remove(held));
+        activations.push(Activation {
+            action: dispatch.action.clone(),
+            binding_id: dispatch.binding_id.clone(),
+            sequence: dispatch.sequence.clone(),
+        });
+        let released = superseded.map(|activation| {
+            release(
+                activation,
+                RuntimeDispatchReason::KeyUp,
+                &dispatch.active_contexts,
+            )
+        });
+        released.into_iter().chain([dispatch]).collect()
     }
 
     fn contexts(&self) -> Vec<String> {

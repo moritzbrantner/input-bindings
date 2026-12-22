@@ -998,6 +998,133 @@
       ]
     },
     {
+      "name": "a second key with the same identity ends the first press before pressing again",
+      "steps": [
+        {
+          "op": "down",
+          "stroke": {
+            "key": { "kind": "logical", "value": "s" },
+            "modifiers": { "ctrl": true }
+          },
+          "repeat": false,
+          "atMs": 0
+        },
+        {
+          "op": "down",
+          "stroke": {
+            "key": { "kind": "logical", "value": "s" },
+            "modifiers": { "ctrl": true }
+          },
+          "repeat": false,
+          "atMs": 10
+        },
+        {
+          "op": "up",
+          "stroke": { "key": { "kind": "logical", "value": "s" } },
+          "atMs": 20
+        },
+        {
+          "op": "up",
+          "stroke": { "key": { "kind": "logical", "value": "s" } },
+          "atMs": 30
+        }
+      ],
+      "activeContexts": ["gameplay"],
+      "expected": [
+        {
+          "decisions": ["dispatched:resolved:consumed"],
+          "dispatches": ["press save save.default direct"],
+          "held": ["save"],
+          "presses": ["save"]
+        },
+        {
+          "decisions": ["dispatched:resolved:consumed"],
+          "dispatches": ["release save save.default keyUp", "press save save.default direct"],
+          "held": ["save"],
+          "presses": ["save"]
+        },
+        {
+          "decisions": ["released:keyReleased:consumed"],
+          "dispatches": ["release save save.default keyUp"],
+          "held": [],
+          "presses": []
+        },
+        {
+          "decisions": ["none:unmatched"],
+          "dispatches": [],
+          "held": [],
+          "presses": []
+        }
+      ]
+    },
+    {
+      "name": "a prefix that times out again while held ends its first press",
+      "chordTimeoutMs": 100,
+      "steps": [
+        {
+          "op": "down",
+          "stroke": {
+            "key": { "kind": "logical", "value": "k" },
+            "modifiers": { "ctrl": true }
+          },
+          "repeat": false,
+          "atMs": 0
+        },
+        { "op": "advance", "atMs": 100 },
+        {
+          "op": "down",
+          "stroke": {
+            "key": { "kind": "logical", "value": "k" },
+            "modifiers": { "ctrl": true }
+          },
+          "repeat": false,
+          "atMs": 200
+        },
+        { "op": "advance", "atMs": 300 },
+        {
+          "op": "up",
+          "stroke": { "key": { "kind": "logical", "value": "k" } },
+          "atMs": 310
+        }
+      ],
+      "activeContexts": ["gameplay"],
+      "expected": [
+        {
+          "decisions": ["pending:pendingChord:consumed"],
+          "dispatches": [],
+          "held": [],
+          "presses": []
+        },
+        {
+          "decisions": ["dispatched:timeoutResolved"],
+          "dispatches": ["press leader leader.default timeout"],
+          "held": ["leader"],
+          "presses": ["leader"]
+        },
+        {
+          "decisions": ["pending:pendingChord:consumed"],
+          "dispatches": [],
+          "held": ["leader"],
+          "presses": []
+        },
+        {
+          "decisions": ["dispatched:timeoutResolved"],
+          "dispatches": [
+            "release leader leader.default keyUp",
+            "press leader leader.default timeout"
+          ],
+          "held": ["leader"],
+          "presses": ["leader"]
+        },
+        {
+          "decisions": ["released:keyReleased:consumed"],
+          "dispatches": ["release leader leader.default keyUp"],
+          "held": [],
+          "presses": []
+        }
+      ]
+    },
+    {
       "name": "two bindings hold one action until both release",
       "steps": [
         {
