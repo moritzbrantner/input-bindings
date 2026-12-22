@@ -37,9 +37,9 @@
     }
   },
   "dependencies": {
-    "@moritzbrantner/input-bindings": "github:moritzbrantner/input-bindings#2b74d74ed99c0534ec2589c69fb7130f984cad94",
-    "@moritzbrantner/input-bindings-runtime": "github:moritzbrantner/input-bindings#f2bc32a00638398ad9e3456b217e78b105c0c168",
-    "@moritzbrantner/input-bindings-web": "github:moritzbrantner/input-bindings#648ee827d9c8b42178a1408af5b56afbf503fb2c"
+    "@moritzbrantner/input-bindings": "github:moritzbrantner/input-bindings#07f31539f7c6c8ec3d3ebd8933aeecec6d784939",
+    "@moritzbrantner/input-bindings-runtime": "github:moritzbrantner/input-bindings#4098f766ef2e89b07a46d52bbc925ce280f6ebde",
+    "@moritzbrantner/input-bindings-web": "github:moritzbrantner/input-bindings#95be35cd324f18437b00f9b62a6c8b0d72b23f2d"
   },
   "peerDependencies": {
     "react": ">=19"
