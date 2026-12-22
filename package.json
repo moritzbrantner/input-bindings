@@ -38,8 +38,8 @@
   },
   "dependencies": {
     "@moritzbrantner/input-bindings": "github:moritzbrantner/input-bindings#07f31539f7c6c8ec3d3ebd8933aeecec6d784939",
-    "@moritzbrantner/input-bindings-runtime": "github:moritzbrantner/input-bindings#4098f766ef2e89b07a46d52bbc925ce280f6ebde",
-    "@moritzbrantner/input-bindings-web": "github:moritzbrantner/input-bindings#95be35cd324f18437b00f9b62a6c8b0d72b23f2d"
+    "@moritzbrantner/input-bindings-runtime": "github:moritzbrantner/input-bindings#3e2cc85a5df4e84add1dd3eb85f3f450934228da",
+    "@moritzbrantner/input-bindings-web": "github:moritzbrantner/input-bindings#0887b4b89da18191dad03666d156f4c120b6115d"
   },
   "peerDependencies": {
     "react": ">=19"
