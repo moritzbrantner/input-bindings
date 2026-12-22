@@ -152,6 +152,7 @@ export class InputRuntimeController {
   private compiledRegistry: CompiledActionRegistry;
   private profile: Profile | undefined;
   private report: RegistryValidationReport;
+  private revision = 0;
   private readonly getActiveContexts: () => ReadonlySet<string>;
   private readonly getContextStack: (() => readonly ContextLayer[]) | undefined;
   private readonly chordTimeoutMs: number;
@@ -189,6 +190,11 @@ export class InputRuntimeController {
     return structuredClone(this.report.effectiveBindings);
   }
 
+  /** Changes with every configuration or profile update, so adapters can refresh cheaply. */
+  get bindingsRevision(): number {
+    return this.revision;
+  }
+
   get pendingSequence(): InputStroke[] {
     return structuredClone(this.pending);
   }
@@ -203,6 +209,7 @@ export class InputRuntimeController {
     this.compiledRegistry = compileActionRegistry(this.registry);
     this.profile = profile ? structuredClone(profile) : undefined;
     this.report = validateCompiledRegistry(this.compiledRegistry, this.profile);
+    this.revision += 1;
     return decision;
   }
 
@@ -210,6 +217,7 @@ export class InputRuntimeController {
     const decision = this.reset("profileChanged");
     this.profile = profile ? structuredClone(profile) : undefined;
     this.report = validateCompiledRegistry(this.compiledRegistry, this.profile);
+    this.revision += 1;
     return decision;
   }
 
