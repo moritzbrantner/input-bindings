@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  explainResolutionWithContextStack,
+  resolveWithContextStack,
+} from "../src/context-stack.ts";
+import {
   analyzeConflicts,
   applyProfile,
   resolve,
@@ -247,6 +251,26 @@ test("generated profiles are deterministic and canonical persistence is idempote
       roundTripped.configuration,
       canonical,
       `profile/portable round trip changed canonical state for seed ${seed}`,
+    );
+  }
+});
+
+test("context-stack resolution agrees with its trace for generated registries", () => {
+  for (let seed = 1; seed <= 512; seed += 1) {
+    const rng = new DeterministicRng(seed);
+    const bindings = Array.from({ length: 24 }, (_, index) => generatedBinding(rng, index));
+    const selected = bindings[rng.range(bindings.length)];
+    const sequence = selected.sequence.slice(0, rng.range(selected.sequence.length + 1));
+    const activeContexts = generatedContexts(rng);
+    const stack = Array.from({ length: rng.range(4) }, () => ({
+      id: CONTEXTS[rng.range(CONTEXTS.length)],
+      blocksLower: rng.range(4) === 0,
+    }));
+
+    assert.deepEqual(
+      resolveWithContextStack(bindings, sequence, activeContexts, stack),
+      explainResolutionWithContextStack(bindings, sequence, activeContexts, stack).resolution,
+      `seed ${seed}`,
     );
   }
 });
