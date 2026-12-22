@@ -84,8 +84,37 @@ pub fn resolve_with_context_stack(
     active_contexts: &BTreeSet<String>,
     context_stack: &[ContextLayer],
 ) -> Resolution {
-    explain_resolution_with_context_stack(bindings, sequence, active_contexts, context_stack)
-        .resolution
+    if sequence.is_empty() {
+        return Resolution::None;
+    }
+    let (contexts, depth_by_context, barrier) =
+        prepare_context_stack_state(active_contexts, context_stack);
+
+    // Every input event resolves here, so decide without building the inspector's trace: keep
+    // only the matches owned by the highest layer seen so far.
+    let mut top_depth = barrier.map_or(isize::MIN, |entry| entry.depth);
+    let mut exact = Vec::new();
+    let mut continuations = Vec::new();
+    for binding in bindings {
+        if !binding.sequence.starts_with(sequence) || !binding.when.evaluate(&contexts) {
+            continue;
+        }
+        let depth = owner_depth(&binding.when, &depth_by_context, true);
+        if depth < top_depth {
+            continue;
+        }
+        if depth > top_depth {
+            top_depth = depth;
+            exact.clear();
+            continuations.clear();
+        }
+        if sequence.len() == binding.sequence.len() {
+            exact.push(binding);
+        } else {
+            continuations.push(binding);
+        }
+    }
+    finish_resolution(exact, continuations)
 }
 
 pub fn reachable_bindings_with_context_stack<'a>(

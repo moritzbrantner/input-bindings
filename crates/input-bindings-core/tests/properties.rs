@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use input_bindings_core::{
-    Binding, BindingPatch, Conflict, InputStroke, KeyMatch, KeyStroke, Modifiers, Profile,
-    WhenExpr, analyze_conflicts, apply_profile, canonicalize_portable_configuration,
-    portable_configuration_from_profile, profile_from_portable_configuration, resolve,
+    Binding, BindingPatch, Conflict, ContextLayer, InputStroke, KeyMatch, KeyStroke, Modifiers,
+    Profile, WhenExpr, analyze_conflicts, apply_profile, canonicalize_portable_configuration,
+    explain_resolution_with_context_stack, portable_configuration_from_profile,
+    profile_from_portable_configuration, resolve, resolve_with_context_stack,
 };
 
 struct DeterministicRng {
@@ -227,6 +228,36 @@ fn generated_profiles_are_deterministic_and_canonical_persistence_is_idempotent(
         assert_eq!(
             round_tripped, canonical,
             "profile/portable round trip changed canonical state for seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn context_stack_resolution_agrees_with_its_trace_for_generated_registries() {
+    for seed in 1..=512 {
+        let mut rng = DeterministicRng::new(seed);
+        let bindings = (0..24)
+            .map(|index| generated_binding(&mut rng, index))
+            .collect::<Vec<_>>();
+        let selected = &bindings[rng.range(bindings.len() as u32) as usize];
+        let sequence = &selected.sequence[..rng.range(selected.sequence.len() as u32 + 1) as usize];
+        let active_contexts = CONTEXTS
+            .iter()
+            .filter(|_| rng.range(2) == 0)
+            .map(|id| (*id).to_owned())
+            .collect::<BTreeSet<_>>();
+        let stack = (0..rng.range(4))
+            .map(|_| ContextLayer {
+                id: CONTEXTS[rng.range(CONTEXTS.len() as u32) as usize].to_owned(),
+                blocks_lower: rng.range(4) == 0,
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            resolve_with_context_stack(&bindings, sequence, &active_contexts, &stack),
+            explain_resolution_with_context_stack(&bindings, sequence, &active_contexts, &stack)
+                .resolution,
+            "seed {seed}"
         );
     }
 }

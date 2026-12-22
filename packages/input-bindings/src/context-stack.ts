@@ -140,8 +140,38 @@ export function resolveWithContextStack(
   activeContexts: ReadonlySet<string>,
   contextStack: readonly ContextLayer[],
 ): Resolution {
-  return explainResolutionWithContextStack(bindings, sequence, activeContexts, contextStack)
-    .resolution;
+  if (sequence.length === 0) {
+    return { kind: "none" };
+  }
+  const { contexts, depthByContext, barrier } = prepareContextStackState(
+    activeContexts,
+    contextStack,
+  );
+
+  // Every input event resolves here, so decide without building the inspector's trace: keep
+  // only the matches owned by the highest layer seen so far.
+  let topDepth = barrier?.depth ?? Number.NEGATIVE_INFINITY;
+  let selected: Binding[] = [];
+  for (const binding of bindings) {
+    if (
+      sequence.length > binding.sequence.length ||
+      !sequence.every((stroke, index) => {
+        const bound = binding.sequence[index];
+        return bound !== undefined && inputStrokeEquals(stroke, bound);
+      }) ||
+      !evaluateWhen(binding.when, contexts)
+    ) {
+      continue;
+    }
+    const depth = ownerDepth(binding.when, depthByContext);
+    if (depth > topDepth) {
+      topDepth = depth;
+      selected = [binding];
+    } else if (depth === topDepth) {
+      selected.push(binding);
+    }
+  }
+  return resolve(selected, sequence, contexts);
 }
 
 /**
