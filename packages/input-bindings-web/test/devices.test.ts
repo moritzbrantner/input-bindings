@@ -425,3 +425,137 @@ test("shared native and browser gamepad and mixed source trace", () => {
   }
   detach();
 });
+
+/** Exposes its fields through prototype getters, as DOM events do; a spread copies none. */
+class DomLikeMouseEvent {
+  readonly #fields: { button?: number; deltaX?: number; deltaY?: number };
+  prevented = false;
+
+  constructor(fields: { button?: number; deltaX?: number; deltaY?: number }) {
+    this.#fields = fields;
+  }
+
+  get button() {
+    return this.#fields.button;
+  }
+  get deltaX() {
+    return this.#fields.deltaX;
+  }
+  get deltaY() {
+    return this.#fields.deltaY;
+  }
+  get ctrlKey() {
+    return false;
+  }
+  get altKey() {
+    return false;
+  }
+  get shiftKey() {
+    return false;
+  }
+  get metaKey() {
+    return false;
+  }
+  get defaultPrevented() {
+    return this.prevented;
+  }
+  preventDefault() {
+    this.prevented = true;
+  }
+}
+
+function mouseRuntime(targets: { focusTarget?: FakeTarget; visibilityTarget?: FakeTarget } = {}) {
+  const target = new FakeTarget();
+  const edges: string[] = [];
+  const controller = new InputRuntimeController({
+    registry: mouseRegistry,
+    getActiveContexts: () => new Set(),
+    onDispatch: (dispatch) => edges.push(`${dispatch.phase} ${dispatch.action}`),
+  });
+  const detach = attachMouseRuntime(controller, { target, ...targets });
+  return { target, edges, detach };
+}
+
+test("mouse and wheel events are read through their prototype getters, like DOM events", () => {
+  const { target, edges, detach } = mouseRuntime();
+  const down = new DomLikeMouseEvent({ button: 0 });
+  target.emit("mousedown", down);
+  assert.equal(down.prevented, true);
+  target.emit("mouseup", new DomLikeMouseEvent({ button: 0 }));
+  target.emit("wheel", new DomLikeMouseEvent({ deltaX: 0, deltaY: -20 }));
+  assert.deepEqual(edges, [
+    "press viewport.select",
+    "release viewport.select",
+    "press camera.zoomIn",
+    "release camera.zoomIn",
+  ]);
+  detach();
+});
+
+test("blur and hidden visibility release held mouse buttons without a keyboard adapter", () => {
+  const focusTarget = new FakeTarget();
+  const visibilityTarget = Object.assign(new FakeTarget(), { hidden: false });
+  const { target, edges, detach } = mouseRuntime({ focusTarget, visibilityTarget });
+  target.emit("mousedown", new DomLikeMouseEvent({ button: 0 }));
+  focusTarget.emit("blur", {});
+  assert.deepEqual(edges.splice(0), ["press viewport.select", "release viewport.select"]);
+
+  target.emit("mousedown", new DomLikeMouseEvent({ button: 0 }));
+  visibilityTarget.hidden = true;
+  visibilityTarget.emit("visibilitychange", {});
+  assert.deepEqual(edges.splice(0), ["press viewport.select", "release viewport.select"]);
+
+  detach();
+  focusTarget.emit("blur", {});
+  assert.deepEqual(edges, []);
+});
+
+test("a profile change rebinds gamepad buttons without re-attaching the adapter", () => {
+  const frames = new FakeFrames();
+  const edges: string[] = [];
+  const controller = new InputRuntimeController({
+    registry: gamepadRegistry,
+    getActiveContexts: () => new Set(),
+    onDispatch: (dispatch) => edges.push(`${dispatch.phase} ${dispatch.action}`),
+  });
+  const buttons = (...held: number[]) => [
+    pad(0, {
+      buttons: [0, 1].map((index) => ({
+        pressed: held.includes(index),
+        value: Number(held.includes(index)),
+      })),
+    }),
+  ];
+  let pads = buttons(0);
+  const detach = attachGamepadRuntime(controller, {
+    getGamepads: () => pads,
+    scheduler: frames,
+    eventTarget: new FakeTarget(),
+  });
+  frames.runNext();
+  assert.deepEqual(edges.splice(0), ["press game.jump"]);
+
+  controller.updateProfile({
+    id: "user",
+    patches: [
+      {
+        op: "replace",
+        bindingId: "jump.gamepad",
+        binding: {
+          id: "jump.gamepad",
+          action: "game.jump",
+          sequence: [{ device: "gamepadButton", button: 1, threshold: 50, gamepad: 0 }],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(edges.splice(0), ["release game.jump"]);
+  frames.runNext();
+  assert.deepEqual(edges, [], "the still held old button is unbound");
+  pads = buttons(1);
+  frames.runNext();
+  pads = buttons();
+  frames.runNext();
+  assert.deepEqual(edges, ["press game.jump", "release game.jump"]);
+  detach();
+});

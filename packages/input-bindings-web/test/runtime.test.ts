@@ -215,3 +215,65 @@ test("text-entry filtering and detach are explicit adapter policies", () => {
   keyTarget.emit("keydown", keyboardEvent());
   assert.equal(dispatches.length, 0);
 });
+
+function lostKeyUpRuntime() {
+  const keyTarget = new FakeTarget();
+  const edges: string[] = [];
+  const saveAndType: ActionRegistry = {
+    actions: [
+      {
+        id: "save",
+        title: "Save",
+        allowedDevices: ["keyboard"],
+        defaults: [
+          {
+            id: "save.default",
+            action: "save",
+            sequence: [{ key: { kind: "logical", value: "s" }, modifiers: { meta: true } }],
+          },
+        ],
+      },
+      {
+        id: "back",
+        title: "Back",
+        allowedDevices: ["keyboard"],
+        defaults: [
+          {
+            id: "back.default",
+            action: "back",
+            sequence: [{ key: { kind: "logical", value: "s" } }],
+          },
+        ],
+      },
+    ],
+  };
+  const controller = new InputRuntimeController({
+    registry: saveAndType,
+    getActiveContexts: () => new Set(),
+    onDispatch: (dispatch) => edges.push(`${dispatch.phase} ${dispatch.action}`),
+  });
+  const detach = attachKeyboardRuntime(controller, { keyTarget });
+  const key = (overrides: Partial<RuntimeKeyboardEventLike>) =>
+    keyboardEvent({ ctrlKey: false, ...overrides });
+  return { keyTarget, edges, detach, key };
+}
+
+test("releasing Meta releases keys whose keyup macOS never sends", () => {
+  const { keyTarget, edges, detach, key } = lostKeyUpRuntime();
+  keyTarget.emit("keydown", key({ key: "Meta", code: "MetaLeft", metaKey: true }));
+  keyTarget.emit("keydown", key({ metaKey: true }));
+  assert.deepEqual(edges, ["press save"]);
+  // macOS drops the keyup of S while Command is held.
+  keyTarget.emit("keyup", key({ key: "Meta", code: "MetaLeft" }));
+  assert.deepEqual(edges, ["press save", "release save"]);
+  detach();
+});
+
+test("a fresh press after a lost keyup uses its own modifiers", () => {
+  const { keyTarget, edges, detach, key } = lostKeyUpRuntime();
+  keyTarget.emit("keydown", key({ metaKey: true }));
+  keyTarget.emit("keydown", key({}));
+  keyTarget.emit("keyup", key({}));
+  assert.deepEqual(edges, ["press save", "release save", "press back", "release back"]);
+  detach();
+});
