@@ -640,16 +640,14 @@ export class InputRuntimeController {
       sequence: structuredClone(sequence),
       activeContexts: contexts,
     };
-    if (!repeat) {
-      this.activate(dispatch, triggerStroke);
-    }
+    const dispatches = repeat ? [dispatch] : this.activate(dispatch, triggerStroke);
 
     return this.emit(
       this.decision(
         "dispatched",
         sequence,
         contexts,
-        [dispatch],
+        dispatches,
         this.shouldConsume(true, true),
         {
           reason: "resolved",
@@ -699,12 +697,12 @@ export class InputRuntimeController {
         activeContexts: contexts,
       };
       const finalStroke = sequence.at(-1);
-      const dispatches = [dispatch];
+      let dispatches: RuntimeDispatch[];
       if (finalStroke && this.pressedInputs.has(inputStrokeIdentity(finalStroke))) {
-        this.activate(dispatch, finalStroke);
+        dispatches = this.activate(dispatch, finalStroke);
       } else {
         // The chord's last input is already up: release at once so nothing stays held.
-        dispatches.push({ ...dispatch, phase: "release", reason: "keyUp" });
+        dispatches = [dispatch, { ...dispatch, phase: "release", reason: "keyUp" }];
       }
       this.emit(
         this.decision(
@@ -760,19 +758,36 @@ export class InputRuntimeController {
       : resolve(bindings, sequence, activeContexts);
   }
 
-  private activate(dispatch: RuntimeDispatch, triggerStroke: InputStroke): void {
+  /**
+   * Holds a press on its trigger input and returns the edges to dispatch. An input can go down
+   * again without an up: two keys may share an identity (`1` and numpad `1`), or the up was
+   * lost. The held press then ends first, so every press still pairs with one release.
+   */
+  private activate(dispatch: RuntimeDispatch, triggerStroke: InputStroke): RuntimeDispatch[] {
     const triggerKey = inputStrokeIdentity(triggerStroke);
     const existing = this.active.get(triggerKey) ?? [];
-    if (!existing.some((activation) => activation.bindingId === dispatch.bindingId)) {
-      existing.push({
-        action: dispatch.action,
-        bindingId: dispatch.bindingId,
-        sequence: structuredClone(dispatch.sequence),
-        triggerKey,
-        activeContexts: [...dispatch.activeContexts],
-      });
-      this.active.set(triggerKey, existing);
-    }
+    const held = existing.findIndex((activation) => activation.bindingId === dispatch.bindingId);
+    const superseded = held < 0 ? [] : existing.splice(held, 1);
+    existing.push({
+      action: dispatch.action,
+      bindingId: dispatch.bindingId,
+      sequence: structuredClone(dispatch.sequence),
+      triggerKey,
+      activeContexts: [...dispatch.activeContexts],
+    });
+    this.active.set(triggerKey, existing);
+    return [
+      ...superseded.map<RuntimeDispatch>((activation) => ({
+        action: activation.action,
+        bindingId: activation.bindingId,
+        phase: "release",
+        repeat: false,
+        reason: "keyUp",
+        sequence: activation.sequence,
+        activeContexts: dispatch.activeContexts,
+      })),
+      dispatch,
+    ];
   }
 
   private contextStack(): ContextLayer[] | undefined {
