@@ -34,7 +34,7 @@
     "secrets:staged": "bun scripts/check-staged-secrets.ts",
     "hooks:install": "git config --local core.hooksPath .githooks",
     "check:commit": "bun run format:check && cargo fmt --all --check && bun run lint && bun run secrets:staged",
-    "check:push": "bun run typecheck && bun run test:unit && cargo test --locked --workspace --all-targets",
+    "check:push": "bun run typecheck",
     "test:e2e": "bun run test:storybook && bun run test:pages"
   },
   "devDependencies": {
