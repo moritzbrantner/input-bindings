@@ -42,7 +42,7 @@ These rules govern how work is sliced and when expensive checks run. They never 
 
 ## Done means
 
-- `bun run check` passes (format, lint, types, secrets, TypeScript and Rust tests, Clippy, build), and CI is green.
+- CI is green. It covers `bun run check` (format, lint, types, secrets, TypeScript and Rust tests, Clippy, build).
 - Semantic changes land in Rust and TypeScript together with a shared fixture under `fixtures/` proving parity.
 - Configuration schema changes keep older documents loading through explicit migrations with diagnostics, and update `ROADMAP.md`/`README.md`.
 - Changes a consumer depends on update `CONSUMERS.md`; consumers pick them up by pinning the new distribution commit (`RELEASES.md`).
