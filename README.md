@@ -86,7 +86,7 @@ Use `bun run format` or `bun run lint:fix` for explicit source fixes.
 The Pages suite includes a small independent XState workbench model that generates bounded browser paths for binding edit/cancel/save/reset, conflict review, and live shortcut preview. Every modeled transition checks the visible state. Run the targeted mobile/touch journeys with `bun run build:pages` followed by `bunx playwright test -c playwright.pages.config.ts --grep '@state:input-settings'`; the existing Pages CI gate runs them automatically.
 
 The pre-commit hook runs formatting, lint, and staged-secret checks; pre-push runs
-types and unit/Rust tests. Hooks and CI reuse repository commands. Shared policy
+the type check. CI runs the tests. Hooks and CI reuse repository commands. Shared policy
 resolves live as described in [AGENTS.md](AGENTS.md).
 
 ## Dogfood pages

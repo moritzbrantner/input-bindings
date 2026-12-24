@@ -23,6 +23,6 @@
     }
   },
   "dependencies": {
-    "@moritzbrantner/input-bindings": "github:moritzbrantner/input-bindings#d0944fc2b525d8d9874c108dd9c71ec5e8a8548d"
+    "@moritzbrantner/input-bindings": "github:moritzbrantner/input-bindings#9a99d686326cd928f29d072f23838d9425c1aaca"
   }
 }
