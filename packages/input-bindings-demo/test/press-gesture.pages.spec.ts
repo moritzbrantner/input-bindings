@@ -4,6 +4,8 @@ test("the right button selects on click and orbits on drag", async ({ page }) =>
   await page.goto("./devices.html");
   const surface = page.getByLabel("Mouse input test surface");
   await expect(surface).toBeVisible();
+  // Raw mouse input does not scroll, and on a phone the surface starts below the fold.
+  await surface.scrollIntoViewIfNeeded();
   const box = await surface.boundingBox();
   expect(box).not.toBeNull();
   const origin = { x: (box?.x ?? 0) + 40, y: (box?.y ?? 0) + 20 };
