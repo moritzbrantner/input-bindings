@@ -5,6 +5,7 @@ export type ConflictRepairPanelProps = {
     conflicts: readonly Conflict[];
     actions: ReadonlyMap<string, ActionDefinition>;
     scenarios?: readonly InputBindingsContextScenario[];
-    onApplyRepair: (repair: ConflictRepair) => void;
+    /** `label` names the chosen option as the user read it. */
+    onApplyRepair: (repair: ConflictRepair, label: string) => void;
 };
 export declare function ConflictRepairPanel({ bindings, conflicts, actions, scenarios, onApplyRepair, }: ConflictRepairPanelProps): import("react").JSX.Element;

@@ -23,6 +23,17 @@ export declare function assessConflictInScenarios(bindings: readonly Binding[], 
  * input prefixes. Conflict order and scenario order are preserved exactly.
  */
 export declare function assessConflictsInScenarios(bindings: readonly Binding[], conflicts: readonly Conflict[], scenarios: readonly InputBindingsContextScenario[]): ConflictScenarioAssessment[][];
+export type ConflictTriage = {
+    /** Clashes the user has to settle: the app cannot tell which action was meant. */
+    attention: Conflict[];
+    /** Overlaps that already have a clear outcome. */
+    settled: Conflict[];
+};
+/**
+ * Splits conflicts by whether they leave the user a decision. An equal-rank overlap is only ruled
+ * out when the application declared scenarios that cover its contexts and none is ambiguous.
+ */
+export declare function triageConflicts(bindings: readonly Binding[], conflicts: readonly Conflict[], declaredScenarios: readonly InputBindingsContextScenario[] | null): ConflictTriage;
 export declare function prettyContextLabel(value: string): string;
 export type KeyContextShadowReason = "blockedByModal" | "lowerContextLayer" | "lowerRank";
 export type KeyContextOutcome = {
