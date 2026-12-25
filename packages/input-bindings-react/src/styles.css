@@ -5,6 +5,7 @@
   --ib-subtle: #f6f8fa;
   --ib-accent: #0969da;
   --ib-accent-soft: #ddf4ff;
+  --ib-on-accent: #ffffff;
   --ib-danger: #b42318;
   --ib-danger-soft: #ffebe9;
   --ib-warning: #8a5a00;
@@ -54,10 +55,57 @@
 
 .ib-toolbar {
   display: grid;
-  grid-template-columns: minmax(240px, 2fr) repeat(4, minmax(130px, 1fr));
+  grid-template-columns: minmax(240px, 1fr) auto auto auto;
   gap: 0.75rem;
   align-items: end;
   margin-bottom: 1rem;
+}
+
+.ib-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.ib-editor .ib-primary-button,
+.ib-workbench .ib-primary-button {
+  border-color: var(--ib-accent);
+  background: var(--ib-accent);
+  color: var(--ib-on-accent);
+  font-weight: 700;
+}
+.ib-editor .ib-primary-button:hover:not(:disabled),
+.ib-workbench .ib-primary-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ib-accent) 85%, #000);
+}
+
+.ib-notice,
+.ib-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--ib-accent);
+  border-radius: 8px;
+  background: var(--ib-accent-soft);
+}
+/* Saving returns to the row, which can be far down, so the message and its Undo follow. */
+.ib-editor .ib-notice {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 3;
+}
+.ib-confirm p {
+  flex: 1 1 18rem;
+  margin: 0;
+  font-weight: 600;
 }
 
 .ib-search,
@@ -80,14 +128,17 @@
   flex-wrap: wrap;
 }
 .ib-toolbar-actions {
-  grid-column: 1 / -1;
   justify-content: flex-end;
 }
 .ib-filter-grid {
-  display: contents;
-}
-.ib-mobile-filters-toggle {
   display: none;
+  order: 1;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+.ib-filter-grid.is-open {
+  display: grid;
 }
 
 .ib-diagnostics,
@@ -141,21 +192,42 @@
   padding: 0.4rem;
 }
 
-.ib-recorder-status {
-  display: inline-flex;
-  margin-top: 0.25rem;
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--ib-border);
-  border-radius: 999px;
+.ib-recorder {
+  scroll-margin-top: 1rem;
+}
+.ib-recorder h2 {
+  margin-bottom: 0.2rem;
+}
+.ib-recorder-hint {
+  margin: 0;
+  color: var(--ib-muted);
+  font-size: 0.82rem;
+}
+.ib-recorder-several {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0;
+  font-size: 0.88rem;
+}
+.ib-recorder-several input {
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0 !important;
+  margin: 0;
+  accent-color: var(--ib-accent);
+}
+.ib-recorder-note {
+  margin: 0.75rem 0;
+  padding: 0.55rem 0.75rem;
+  border-left: 3px solid var(--ib-border);
   background: var(--ib-surface);
   color: var(--ib-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.85rem;
 }
-.ib-recorder-status.is-conflict {
-  border-color: var(--ib-danger);
-  background: var(--ib-danger-soft);
-  color: var(--ib-danger);
+.ib-recorder-note.is-warning {
+  border-left-color: var(--ib-warning);
+  color: var(--ib-warning);
 }
 
 .ib-recorder-grid {
@@ -191,40 +263,10 @@
   font-weight: 600;
 }
 
-.ib-recorder-facts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem 1rem;
-  margin: 0.75rem 0;
-}
-.ib-recorder-facts div {
-  min-width: 0;
-}
-.ib-recorder-facts dt {
-  color: var(--ib-muted);
-  font-size: 0.74rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.ib-recorder-facts dd {
-  margin: 0.15rem 0 0;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.82rem;
-}
-.ib-recorder-feedback {
-  min-height: 2.4rem;
-  margin: 0.75rem 0;
-  padding: 0.65rem 0.75rem;
-  border-left: 3px solid var(--ib-accent);
-  background: var(--ib-accent-soft);
-  font-size: 0.85rem;
-}
 .ib-manual-binding {
   display: grid;
   gap: 0.7rem;
-  margin: 0.75rem 0;
+  margin: 1rem 0 0;
   padding: 0.8rem;
   border: 1px solid var(--ib-border);
   border-radius: 8px;
@@ -242,9 +284,7 @@
 }
 .ib-manual-binding-grid {
   display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(18rem, 1.3fr);
   gap: 0.7rem;
-  align-items: end;
 }
 .ib-manual-key {
   display: grid;
@@ -258,7 +298,7 @@
 }
 .ib-manual-modifiers {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(5.8rem, 1fr));
   gap: 0.4rem;
   margin: 0;
   padding: 0;
@@ -304,8 +344,9 @@
   color: var(--ib-danger);
   font-size: 0.82rem;
 }
-.ib-recorder-conflicts ul {
-  margin-bottom: 0;
+.ib-recorder-conflicts ul,
+.ib-recorder-conflicts p {
+  margin: 0.35rem 0 0;
 }
 .ib-recorder-keyboard {
   min-width: 0;
@@ -364,13 +405,19 @@
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+.ib-group-heading {
+  padding: 0.55rem 0.9rem;
+  border-bottom: 1px solid var(--ib-border);
+  background: var(--ib-subtle);
+  font-weight: 700;
+}
 .ib-row {
-  padding: 1rem 0.9rem;
+  padding: 0.8rem 0.9rem;
   border-bottom: 1px solid var(--ib-border);
   align-items: start;
   transition: background 120ms ease;
 }
-.ib-row:last-of-type {
+[role="rowgroup"]:last-child > .ib-row:last-child {
   border-bottom: 0;
 }
 .ib-row:hover,
@@ -390,10 +437,14 @@
 .ib-action p {
   margin: 0.45rem 0;
 }
-.ib-action code {
-  display: inline-block;
-  margin-top: 0.25rem;
-  color: var(--ib-muted);
+.ib-details summary {
+  padding: 0.3rem 0;
+  cursor: pointer;
+}
+.ib-details details > span {
+  display: block;
+  margin-bottom: 0.25rem;
+  overflow-wrap: anywhere;
 }
 .ib-state-label {
   font-size: 0.72rem;
@@ -414,22 +465,22 @@
   gap: 0.35rem;
   border-radius: 6px;
 }
-.ib-binding.is-selected {
-  box-shadow: 0 0 0 2px var(--ib-accent);
-  padding: 0.4rem;
-}
 .ib-binding-main {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   flex-wrap: wrap;
 }
-.ib-binding-shortcut {
+.ib-editor .ib-binding-shortcut {
   padding: 0;
   border: 0 !important;
   background: transparent !important;
 }
-.ib-binding kbd {
+.ib-binding-shortcut:hover kbd {
+  border-color: var(--ib-accent);
+}
+.ib-binding kbd,
+.ib-keyboard-choices kbd {
   border: 1px solid #afb8c1;
   border-bottom-width: 2px;
   border-radius: 5px;
@@ -459,6 +510,21 @@
   padding: 2rem;
   color: var(--ib-muted);
   text-align: center;
+}
+.ib-empty p {
+  margin: 0 0 0.75rem;
+}
+.ib-keyboard-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.ib-keyboard-swipe {
+  display: none;
+  margin: 0.3rem 0 0;
+  color: var(--ib-muted);
+  font-size: 0.82rem;
 }
 
 .ib-keyboard-panel {
@@ -612,10 +678,9 @@
 
 @media (max-width: 980px) {
   .ib-toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: auto auto 1fr;
   }
-  .ib-search,
-  .ib-shortcut-filter {
+  .ib-search {
     grid-column: 1 / -1;
   }
   .ib-table-head {
@@ -648,26 +713,27 @@
   }
 
   .ib-search,
-  .ib-shortcut-filter,
-  .ib-toolbar-actions,
-  .ib-mobile-filters-toggle {
+  .ib-toolbar-actions {
     grid-column: 1 / -1;
   }
 
-  .ib-mobile-filters-toggle {
-    display: block;
-    width: 100%;
-  }
-
-  .ib-filter-grid {
-    display: none;
-    grid-column: 1 / -1;
+  .ib-shortcut-filter {
+    grid-column: auto;
   }
 
   .ib-filter-grid.is-open {
-    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.55rem;
+  }
+
+  .ib-keyboard-swipe {
+    display: block;
+  }
+
+  .ib-group-heading {
+    padding: 0.6rem 0.2rem 0.4rem;
+    border: 0;
+    background: transparent;
   }
 
   .ib-search input,
@@ -690,26 +756,18 @@
     background: transparent;
   }
 
-  .ib-row {
-    gap: 0.75rem;
-    margin-bottom: 0.7rem;
-    padding: 0.85rem;
+  .ib-row,
+  [role="rowgroup"]:last-child > .ib-row:last-child {
+    gap: 0.6rem;
+    margin-bottom: 0.6rem;
+    padding: 0.75rem;
     border: 1px solid var(--ib-border);
     border-radius: 10px;
     background: var(--ib-surface);
   }
 
-  .ib-row:last-of-type {
-    border-bottom: 1px solid var(--ib-border);
-  }
-
-  .ib-row.is-selected {
-    box-shadow: inset 3px 0 0 var(--ib-accent);
-  }
-
   .ib-action p,
-  .ib-action code,
-  .ib-details > span {
+  .ib-details > details {
     display: none;
   }
 
@@ -724,12 +782,8 @@
   }
 
   .ib-binding {
-    padding: 0.65rem;
+    padding: 0.5rem;
     background: var(--ib-subtle);
-  }
-
-  .ib-binding.is-selected {
-    padding: 0.65rem;
   }
 
   .ib-binding-main {
@@ -738,7 +792,7 @@
     gap: 0.45rem;
   }
 
-  .ib-binding-shortcut {
+  .ib-editor .ib-binding-shortcut {
     justify-self: start;
   }
 
@@ -755,12 +809,10 @@
     justify-content: flex-end;
   }
 
-  .ib-recorder-grid,
-  .ib-manual-binding-grid {
-    grid-template-columns: 1fr;
+  .ib-recorder-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .ib-recorder-facts,
   .ib-recorder-keyboard {
     display: none;
   }
@@ -769,41 +821,13 @@
     display: none;
   }
 
-  .ib-manual-modifiers {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .ib-manual-binding-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .ib-manual-binding-actions > button {
+    flex: 1 1 8rem;
   }
 
   .ib-recorder-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 420px) {
-  .ib-manual-modifiers {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ib-filter-grid.is-open {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ib-manual-binding-actions,
-  .ib-recorder-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ib-binding-main {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .ib-binding-main > button:not(.ib-binding-shortcut):last-of-type {
-    grid-column: 2;
   }
 }
 
@@ -815,6 +839,7 @@
     --ib-subtle: #151b23;
     --ib-accent: #58a6ff;
     --ib-accent-soft: #0c2d48;
+    --ib-on-accent: #0d1117;
     --ib-danger: #ff7b72;
     --ib-danger-soft: #3d1717;
     --ib-warning: #d29922;
@@ -844,6 +869,7 @@
   --ib-subtle: #f6f8fa;
   --ib-accent: #0969da;
   --ib-accent-soft: #ddf4ff;
+  --ib-on-accent: #ffffff;
   --ib-danger: #b42318;
   --ib-danger-soft: #ffebe9;
   --ib-warning: #8a5a00;
@@ -899,6 +925,7 @@
     --ib-subtle: #151b23;
     --ib-accent: #58a6ff;
     --ib-accent-soft: #0c2d48;
+    --ib-on-accent: #0d1117;
     --ib-danger: #ff7b72;
     --ib-danger-soft: #3d1717;
     --ib-warning: #d29922;

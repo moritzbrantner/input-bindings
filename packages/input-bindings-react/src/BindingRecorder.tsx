@@ -1,20 +1,39 @@
 import {
   analyzeConflicts,
+  analyzePlatformConflicts,
+  type ActionDefinition,
   type Binding,
   type Conflict,
   type KeyStroke,
+  type WhenExpr,
 } from "@moritzbrantner/input-bindings";
 import {
   isModifierOnlyKeyboardValue,
   keyboardEventToStroke,
   normalizeLogicalKey,
 } from "@moritzbrantner/input-bindings-web";
-import { useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  DEFAULT_WEB_PLATFORM_CONFLICT_CATALOG,
+  detectPlatformConflictEnvironment,
+} from "@moritzbrantner/input-bindings-web/platform-conflicts";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 
-import { conflictLabel } from "./conflict-label.ts";
+import { displaySequence, displayStroke, whenLabel } from "./display.ts";
 import { keyboardLabelForCode } from "./keyboard.ts";
 import { KeyboardLegend, KeyboardView } from "./KeyboardView.tsx";
-import { describeWhen, formatSequence, formatStroke } from "./model.ts";
+import { WorkbenchContext } from "./workbench-context.ts";
+import { triageConflicts } from "./workbench-model.ts";
+
+const MAX_STEPS = 4;
+const PREVIEW_BINDING_ID = "__input-bindings-preview__";
 
 function normalizeManualKeyValue(value: string, mode: "logical" | "physical"): string | undefined {
   const trimmed = value.trim();
@@ -34,13 +53,29 @@ function normalizeManualKeyValue(value: string, mode: "logical" | "physical"): s
   return isModifierOnlyKeyboardValue(normalized, mode) ? undefined : normalized;
 }
 
+function byLetter(
+  stroke: KeyStroke,
+  layoutLabels: ReadonlyMap<string, string> | undefined,
+): KeyStroke {
+  if (stroke.key.kind === "logical") {
+    return stroke;
+  }
+  const label = keyboardLabelForCode(stroke.key.value, layoutLabels);
+  return {
+    ...stroke,
+    key: { kind: "logical", value: label.length === 1 ? label.toLocaleLowerCase() : label },
+  };
+}
+
 export function BindingRecorder({
   title,
   initialSequence,
   allBindings,
   allConflicts,
+  actions,
   actionId,
   existingBinding,
+  when,
   layoutLabels,
   onSave,
   onCancel,
@@ -49,26 +84,42 @@ export function BindingRecorder({
   initialSequence: readonly KeyStroke[];
   allBindings: readonly Binding[];
   allConflicts: readonly Conflict[];
+  actions: ReadonlyMap<string, ActionDefinition>;
   actionId?: string;
   existingBinding?: Binding | undefined;
+  /** Where a new binding applies; an existing binding keeps its own. */
+  when?: WhenExpr | undefined;
   layoutLabels?: ReadonlyMap<string, string> | undefined;
-  onSave: (sequence: KeyStroke[]) => void;
+  /** `replacedBindingIds` are clashing bindings the user chose to give up for this one. */
+  onSave: (sequence: KeyStroke[], replacedBindingIds: readonly string[]) => void;
   onCancel: () => void;
 }) {
+  const declaredScenarios = useContext(WorkbenchContext)?.declaredScenarios ?? null;
   const [sequence, setSequence] = useState<KeyStroke[]>(() =>
     initialSequence.map((stroke) => structuredClone(stroke)),
   );
   const [mode, setMode] = useState<"logical" | "physical">(
     initialSequence[0]?.key.kind ?? "logical",
   );
+  const [severalKeys, setSeveralKeys] = useState(initialSequence.length > 1);
   const [focused, setFocused] = useState(false);
   const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
-  const [lastAccepted, setLastAccepted] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState("Focus the recorder, then press a non-modifier key.");
+  const [feedback, setFeedback] = useState("");
   const [manualKey, setManualKey] = useState("");
   const [manualModifiers, setManualModifiers] = useState<NonNullable<KeyStroke["modifiers"]>>({});
+  const sectionRef = useRef<HTMLElement>(null);
   const captureRef = useRef<HTMLDivElement>(null);
+  // The shortcut the recorder opened with is replaced by the first key, never extended by it.
+  const startsOver = useRef(true);
   const manualKeyListId = useId();
+  const hintId = useId();
+
+  // The button that opened the recorder can be far down the list, so bring the recorder to the
+  // user and start listening at once.
+  useEffect(() => {
+    captureRef.current?.focus({ preventScroll: true });
+    sectionRef.current?.scrollIntoView({ block: "start" });
+  }, []);
 
   const previewBinding = useMemo<Binding | undefined>(() => {
     if (!actionId || sequence.length === 0) {
@@ -77,36 +128,61 @@ export function BindingRecorder({
     return existingBinding
       ? { ...existingBinding, sequence: structuredClone(sequence) }
       : {
-          id: "__input-bindings-preview__",
+          id: PREVIEW_BINDING_ID,
           action: actionId,
           sequence: structuredClone(sequence),
-          when: { op: "always" },
+          when: when ?? { op: "always" },
           priority: 0,
         };
-  }, [actionId, existingBinding, sequence]);
+  }, [actionId, existingBinding, sequence, when]);
 
-  const previewConflicts = useMemo(() => {
+  const overlaps = useMemo(() => {
     if (!previewBinding) {
-      return [];
+      return { clashes: [], shared: [] };
     }
-    const previewId = previewBinding.id;
     const candidates = [
-      ...allBindings.filter((binding) => binding.id !== existingBinding?.id),
+      ...allBindings.filter((binding) => binding.id !== previewBinding.id),
       previewBinding,
     ];
-    return analyzeConflicts(candidates).filter(
-      (conflict) => conflict.leftBindingId === previewId || conflict.rightBindingId === previewId,
+    const own = analyzeConflicts(candidates).filter(
+      (conflict) =>
+        conflict.leftBindingId === previewBinding.id ||
+        conflict.rightBindingId === previewBinding.id,
     );
-  }, [allBindings, existingBinding?.id, previewBinding]);
+    const { attention, settled } = triageConflicts(candidates, own, declaredScenarios);
+    const others = (conflicts: readonly Conflict[]) => {
+      const ids = new Set(
+        conflicts.flatMap(({ leftBindingId, rightBindingId }) => [leftBindingId, rightBindingId]),
+      );
+      return allBindings.filter(
+        (binding) => binding.id !== previewBinding.id && ids.has(binding.id),
+      );
+    };
+    return { clashes: others(attention), shared: others(settled) };
+  }, [allBindings, declaredScenarios, previewBinding]);
 
-  let status = "Listening";
-  if (!focused) {
-    status = "Idle";
-  } else if (previewConflicts.length > 0) {
-    status = "Conflict detected";
-  } else if (sequence.length > 0) {
-    status = "Captured · ready for next chord step";
-  }
+  const reserved = useMemo(
+    () =>
+      previewBinding
+        ? analyzePlatformConflicts(
+            // The catalog names letters, so a key position is looked up by the letter it types.
+            [
+              {
+                ...previewBinding,
+                sequence: sequence.map((stroke) => byLetter(stroke, layoutLabels)),
+              },
+            ],
+            DEFAULT_WEB_PLATFORM_CONFLICT_CATALOG,
+            detectPlatformConflictEnvironment(navigator),
+          ).filter(({ kind }) => kind !== "altGraphSensitive" && kind !== "imeSensitive")
+        : [],
+    [layoutLabels, previewBinding, sequence],
+  );
+
+  const actionTitle = (binding: Binding) => actions.get(binding.action)?.title ?? binding.action;
+  const shown = (value: readonly KeyStroke[]) => displaySequence(value, layoutLabels);
+  const clashingTitles = [...new Set(overlaps.clashes.map(actionTitle))].join(", ");
+
   const normalizedManualKey = normalizeManualKeyValue(manualKey, mode);
   const manualStroke: KeyStroke | undefined = normalizedManualKey
     ? {
@@ -115,22 +191,26 @@ export function BindingRecorder({
       }
     : undefined;
 
+  const accept = (next: KeyStroke[]) => {
+    startsOver.current = false;
+    setSequence(next);
+    setFeedback(`${shown(next)}. Not saved yet.`);
+  };
+
   const applyManualStroke = (replace: boolean) => {
     if (!manualStroke) {
       return;
     }
-    const nextSequence = replace ? [manualStroke] : [...sequence, manualStroke].slice(0, 4);
-    setSequence(nextSequence);
-    setLastAccepted(formatStroke(manualStroke));
-    setFeedback(
-      replace
-        ? `Set shortcut to ${formatStroke(manualStroke)}.`
-        : `Added ${formatStroke(manualStroke)} as chord step ${nextSequence.length}.`,
-    );
+    accept(replace ? [manualStroke] : [...sequence, manualStroke].slice(0, MAX_STEPS));
     setManualKey("");
   };
 
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onCaptureKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+    // Tab moves on and Escape cancels, so the recorder never holds a keyboard user captive.
+    if (plain && (event.key === "Tab" || (event.key === "Escape" && !event.shiftKey))) {
+      return;
+    }
     if (event.code) {
       setPressedCodes((current) =>
         current.has(event.code) ? current : new Set([...current, event.code]),
@@ -139,11 +219,10 @@ export function BindingRecorder({
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) {
-      setFeedback("Held-key repeat ignored. Release the key before recording it again.");
       return;
     }
     if (event.nativeEvent.isComposing) {
-      setFeedback("Input composition is active, so this key was not registered.");
+      setFeedback("Finish the character you are composing, then press the shortcut.");
       return;
     }
     const stroke = keyboardEventToStroke(event.nativeEvent, {
@@ -153,21 +232,18 @@ export function BindingRecorder({
       ignoreModifierOnly: true,
     });
     if (!stroke) {
-      setFeedback("Modifier held. Press a non-modifier key to register a stroke.");
       return;
     }
-    const nextSequence = [...sequence, stroke].slice(0, 4);
-    setSequence(nextSequence);
-    setLastAccepted(formatStroke(stroke));
-    setFeedback(
-      nextSequence.length >= 4
-        ? `Registered ${formatStroke(stroke)}. The four-step limit is reached.`
-        : `Registered ${formatStroke(stroke)}. Press another non-modifier key to extend the chord, or save.`,
-    );
+    if (!severalKeys || startsOver.current) {
+      accept([stroke]);
+    } else if (sequence.length < MAX_STEPS) {
+      accept([...sequence, stroke]);
+    } else {
+      setFeedback(`A shortcut can have at most ${MAX_STEPS} keys in a row.`);
+    }
   };
 
-  const onKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    event.preventDefault();
+  const onCaptureKeyUp = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
     setPressedCodes((current) => {
       const next = new Set(current);
@@ -176,27 +252,45 @@ export function BindingRecorder({
     });
   };
 
+  const onSectionKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const inField =
+      event.target instanceof Element && event.target.matches("input:not([type=checkbox]), select");
+    if (event.key === "Escape" && !inField && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }
+  };
+
+  const removeSteps = (next: KeyStroke[]) => {
+    startsOver.current = next.length === 0;
+    setSequence(next);
+    setFeedback(next.length ? `${shown(next)}. Not saved yet.` : "Cleared. Press a new shortcut.");
+    captureRef.current?.focus();
+  };
+
   return (
-    <section className="ib-recorder" aria-labelledby="ib-recorder-title">
+    <section
+      ref={sectionRef}
+      className="ib-recorder"
+      aria-labelledby="ib-recorder-title"
+      onKeyDown={onSectionKeyDown}
+    >
       <div className="ib-recorder-heading">
         <div>
           <h2 id="ib-recorder-title">{title}</h2>
-          <span
-            className={["ib-recorder-status", previewConflicts.length ? "is-conflict" : ""]
-              .filter(Boolean)
-              .join(" ")}
-          >
-            {status}
-          </span>
+          {previewBinding && (
+            <p className="ib-recorder-hint">Works in: {whenLabel(previewBinding.when)}</p>
+          )}
         </div>
         <label>
-          Key interpretation
+          Match by
           <select
             value={mode}
             onChange={(event) => setMode(event.target.value as "logical" | "physical")}
           >
-            <option value="logical">Logical key</option>
-            <option value="physical">Physical position</option>
+            <option value="logical">Letter on the key</option>
+            <option value="physical">Position on the keyboard</option>
           </select>
         </label>
       </div>
@@ -208,40 +302,121 @@ export function BindingRecorder({
             className={["ib-capture", focused ? "is-listening" : ""].filter(Boolean).join(" ")}
             tabIndex={0}
             role="application"
-            aria-label="Shortcut recorder. Focus here and press up to four keys in sequence."
-            onFocus={() => {
-              setFocused(true);
-              setFeedback(
-                sequence.length
-                  ? "Listening for the next chord step."
-                  : "Listening. Press a non-modifier key.",
-              );
-            }}
+            aria-label="Shortcut recorder"
+            aria-describedby={hintId}
+            onFocus={() => setFocused(true)}
             onBlur={() => {
               setFocused(false);
               setPressedCodes(new Set());
             }}
-            onKeyDown={onKeyDown}
-            onKeyUp={onKeyUp}
+            onKeyDown={onCaptureKeyDown}
+            onKeyUp={onCaptureKeyUp}
           >
             <span className="ib-capture-status">
-              {focused ? "Listening for keyboard input" : "Click or focus to start listening"}
+              {focused ? "Listening: press the new shortcut" : "Paused: click here to record a key"}
             </span>
-            <strong>
-              {sequence.length > 0 ? formatSequence(sequence) : "No shortcut registered yet"}
-            </strong>
+            <strong>{sequence.length > 0 ? shown(sequence) : "No shortcut yet"}</strong>
+          </div>
+          <p className="ib-recorder-hint" id={hintId}>
+            Escape cancels and Tab leaves the recorder. To use either of them as a shortcut, type it
+            below.
+          </p>
+          <p className="ib-visually-hidden" aria-live="polite">
+            {feedback}
+          </p>
+
+          <label className="ib-recorder-several">
+            <input
+              type="checkbox"
+              checked={severalKeys}
+              onChange={(event) => {
+                setSeveralKeys(event.target.checked);
+                if (!event.target.checked) {
+                  setSequence((current) => current.slice(0, 1));
+                }
+              }}
+            />
+            Several keys one after another (up to {MAX_STEPS})
+          </label>
+
+          {overlaps.clashes.length > 0 && (
+            <div className="ib-recorder-conflicts" role="status">
+              <strong>{shown(sequence)} is already used by:</strong>
+              <ul>
+                {overlaps.clashes.map((binding) => (
+                  <li key={binding.id}>
+                    {actionTitle(binding)} ({whenLabel(binding.when)})
+                  </li>
+                ))}
+              </ul>
+              <p>If you keep both, the app cannot tell which one you mean.</p>
+            </div>
+          )}
+          {overlaps.shared.length > 0 && (
+            <p className="ib-recorder-note">
+              Overlaps with{" "}
+              {overlaps.shared
+                .map((binding) => `${actionTitle(binding)} (${whenLabel(binding.when)})`)
+                .join(", ")}
+              . That is fine: the app can tell them apart.
+            </p>
+          )}
+          {reserved.map((entry) => (
+            <p className="ib-recorder-note is-warning" key={entry.ruleId ?? entry.title}>
+              {entry.title} with this shortcut, so it may never reach the app.
+            </p>
+          ))}
+
+          <div className="ib-recorder-actions">
+            {overlaps.clashes.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className="ib-primary-button"
+                  onClick={() =>
+                    onSave(
+                      sequence,
+                      overlaps.clashes.map((binding) => binding.id),
+                    )
+                  }
+                >
+                  Replace: take it from {clashingTitles}
+                </button>
+                <button type="button" onClick={() => onSave(sequence, [])}>
+                  Keep both
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="ib-primary-button"
+                disabled={sequence.length === 0}
+                onClick={() => onSave(sequence, [])}
+              >
+                Save
+              </button>
+            )}
+            <button type="button" onClick={onCancel}>
+              Cancel
+            </button>
+            {sequence.length > 1 && (
+              <button type="button" onClick={() => removeSteps(sequence.slice(0, -1))}>
+                Remove last key
+              </button>
+            )}
+            <button type="button" disabled={sequence.length === 0} onClick={() => removeSteps([])}>
+              Clear
+            </button>
           </div>
 
           <section className="ib-manual-binding" aria-label="Manual shortcut entry">
             <div className="ib-manual-binding-heading">
-              <strong>Enter shortcut manually</strong>
-              <span>
-                Use this on touch devices or whenever hardware-key capture is inconvenient.
-              </span>
+              <strong>Or type it</strong>
+              <span>For touch screens, and for Tab and Escape.</span>
             </div>
             <div className="ib-manual-binding-grid">
               <label className="ib-manual-key">
-                <span>{mode === "physical" ? "Key code" : "Key"}</span>
+                <span>{mode === "physical" ? "Key position" : "Key"}</span>
                 <input
                   type="text"
                   value={manualKey}
@@ -277,7 +452,7 @@ export function BindingRecorder({
                 </datalist>
               </label>
               <fieldset className="ib-manual-modifiers">
-                <legend>Modifiers</legend>
+                <legend>Held at the same time</legend>
                 {(["ctrl", "alt", "shift", "meta", "altGraph"] as const).map((modifier) => (
                   <label key={modifier}>
                     <input
@@ -311,102 +486,31 @@ export function BindingRecorder({
                 disabled={!manualStroke}
                 onClick={() => applyManualStroke(true)}
               >
-                Set shortcut
+                {manualStroke
+                  ? `Set shortcut to ${displayStroke(manualStroke, layoutLabels)}`
+                  : "Set shortcut"}
               </button>
-              <button
-                type="button"
-                disabled={!manualStroke || sequence.length >= 4}
-                onClick={() => applyManualStroke(false)}
-              >
-                Add chord step
-              </button>
+              {severalKeys && (
+                <button
+                  type="button"
+                  disabled={!manualStroke || sequence.length >= MAX_STEPS}
+                  onClick={() => applyManualStroke(false)}
+                >
+                  Add as next key
+                </button>
+              )}
             </div>
           </section>
-
-          <dl className="ib-recorder-facts" aria-live="polite">
-            <div>
-              <dt>Pressed now</dt>
-              <dd>
-                {pressedCodes.size
-                  ? [...pressedCodes]
-                      .map((code) => keyboardLabelForCode(code, layoutLabels))
-                      .join(" + ")
-                  : "None"}
-              </dd>
-            </div>
-            <div>
-              <dt>Last registered</dt>
-              <dd>{lastAccepted ?? "None"}</dd>
-            </div>
-            <div>
-              <dt>Sequence</dt>
-              <dd>{sequence.length ? formatSequence(sequence) : "Empty"}</dd>
-            </div>
-            <div>
-              <dt>Mode</dt>
-              <dd>{mode === "physical" ? "Physical key position" : "Logical keyboard value"}</dd>
-            </div>
-            <div>
-              <dt>Context</dt>
-              <dd>
-                {describeWhen(existingBinding?.when ?? (actionId ? { op: "always" } : undefined))}
-              </dd>
-            </div>
-          </dl>
-          <p className="ib-recorder-feedback" aria-live="polite">
-            {feedback}
-          </p>
-
-          {previewConflicts.length > 0 && (
-            <div className="ib-recorder-conflicts">
-              <strong>
-                {previewConflicts.length} conflict{previewConflicts.length === 1 ? "" : "s"}{" "}
-                detected
-              </strong>
-              <ul>
-                {previewConflicts.map((conflict, index) => (
-                  <li key={`${conflict.kind}-${index}`}>
-                    {conflictLabel(conflict.kind)}
-                    {conflict.witnessContexts?.length
-                      ? ` when ${conflict.witnessContexts.join(", ")}`
-                      : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="ib-recorder-actions">
-            <button type="button" onClick={() => captureRef.current?.focus()}>
-              Focus recorder
-            </button>
-            <button
-              type="button"
-              disabled={sequence.length === 0}
-              onClick={() => setSequence((value) => value.slice(0, -1))}
-            >
-              Remove last
-            </button>
-            <button type="button" disabled={sequence.length === 0} onClick={() => setSequence([])}>
-              Clear
-            </button>
-            <button type="button" disabled={sequence.length === 0} onClick={() => onSave(sequence)}>
-              Save
-            </button>
-            <button type="button" onClick={onCancel}>
-              Cancel
-            </button>
-          </div>
         </div>
 
         <div className="ib-recorder-keyboard">
-          <h3>Live keyboard</h3>
+          <h3>Keys already in use</h3>
           <KeyboardView
             bindings={allBindings}
             conflicts={allConflicts}
             selectedActionId={actionId}
             selectedBindingId={existingBinding?.id}
-            scope={actionId ? "selectedAction" : "visible"}
+            scope="visible"
             pressedCodes={pressedCodes}
             highlightedSequence={sequence}
             layoutLabels={layoutLabels}

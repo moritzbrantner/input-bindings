@@ -9,6 +9,7 @@ import {
   bindingsForScenario,
   deriveContextScenarios,
   scenarioContextFacts,
+  triageConflicts,
 } from "../src/workbench-model.ts";
 
 const bindings: Binding[] = [
@@ -120,6 +121,36 @@ test("conflict review distinguishes declared stack precedence from a genuinely a
     { scenarioId: "pause-menu", scenarioLabel: "Pause menu", outcome: "orderedByStack" },
     { scenarioId: "flat-overlap", scenarioLabel: "Flat overlap", outcome: "ambiguous" },
   ]);
+});
+
+test("only overlaps the declared scenarios leave open need a decision", () => {
+  const conflict: Conflict = {
+    leftBindingId: "game.pause",
+    rightBindingId: "menu.close",
+    kind: "ambiguousExact",
+    witnessContexts: ["gameplay", "menuOpen"],
+  };
+  const contexts = { activeContexts: ["gameplay", "menuOpen"] };
+  const menuInFront = {
+    id: "menu",
+    label: "Menu",
+    ...contexts,
+    stack: [{ id: "gameplay" }, { id: "menuOpen", blocksLower: true }],
+  };
+  const flat = { id: "flat", label: "Flat", ...contexts, stack: [] };
+  const gameOnly = { id: "game", label: "Game", activeContexts: ["gameplay"], stack: [] };
+  const attention = (scenarios: Parameters<typeof triageConflicts>[2]) =>
+    triageConflicts(bindings, [conflict], scenarios).attention.length;
+
+  assert.equal(attention([menuInFront]), 0);
+  assert.equal(attention([menuInFront, flat]), 1);
+  // Without scenarios, or when they leave a context out, nothing rules the conflict out.
+  assert.equal(attention(null), 1);
+  assert.equal(attention([gameOnly]), 1);
+  assert.equal(
+    triageConflicts(bindings, [{ ...conflict, kind: "overrideExact" }], null).settled.length,
+    1,
+  );
 });
 
 test("bulk conflict review preserves per-conflict scenario semantics for shared input sequences", () => {

@@ -6,11 +6,13 @@ import {
   type ConflictDisposition,
   type ConflictRepair,
 } from "@moritzbrantner/input-bindings";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 
-import { describeWhen, formatSequence } from "./model.ts";
+import { contextLabel, displaySequence, whenLabel } from "./display.ts";
+import { WorkbenchContext } from "./workbench-context.ts";
 import {
   assessConflictsInScenarios,
+  triageConflicts,
   type ConflictScenarioAssessment,
   type InputBindingsContextScenario,
 } from "./workbench-model.ts";
@@ -20,16 +22,83 @@ export type ConflictRepairPanelProps = {
   conflicts: readonly Conflict[];
   actions: ReadonlyMap<string, ActionDefinition>;
   scenarios?: readonly InputBindingsContextScenario[];
-  onApplyRepair: (repair: ConflictRepair) => void;
+  /** `label` names the chosen option as the user read it. */
+  onApplyRepair: (repair: ConflictRepair, label: string) => void;
 };
+
+const NO_SCENARIOS: readonly InputBindingsContextScenario[] = [];
 
 export function ConflictRepairPanel({
   bindings,
   conflicts,
   actions,
-  scenarios = [],
+  scenarios = NO_SCENARIOS,
   onApplyRepair,
 }: ConflictRepairPanelProps) {
+  const declaredScenarios = useContext(WorkbenchContext)?.declaredScenarios ?? null;
+  const { attention, settled } = useMemo(
+    () => triageConflicts(bindings, conflicts, declaredScenarios),
+    [bindings, conflicts, declaredScenarios],
+  );
+
+  return (
+    <section className="ib-conflict-workbench" aria-labelledby="ib-conflict-workbench-title">
+      <div className="ib-section-heading">
+        <h2 id="ib-conflict-workbench-title">Conflict review</h2>
+        <span>
+          {attention.length === 0 ? "Nothing to settle" : `${attention.length} to settle`}
+        </span>
+      </div>
+      <p className="ib-reference-help">
+        A conflict means one shortcut could trigger two actions at the same moment. Nothing changes
+        until you pick an option.
+      </p>
+
+      {attention.length > 0 ? (
+        <ConflictCards
+          bindings={bindings}
+          conflicts={attention}
+          actions={actions}
+          scenarios={scenarios}
+          onApplyRepair={onApplyRepair}
+        />
+      ) : (
+        <div className="ib-conflict-empty">
+          <strong>No conflicts to settle.</strong>
+          <span>Every shortcut triggers one clear action.</span>
+        </div>
+      )}
+
+      {settled.length > 0 && (
+        <details className="ib-conflict-settled">
+          <summary>
+            {settled.length} shared shortcut
+            {settled.length === 1 ? " that already works" : "s that already work"}
+          </summary>
+          <p className="ib-reference-help">
+            These actions use the same keys, but the app can tell which one you mean. You can still
+            separate them.
+          </p>
+          <ConflictCards
+            bindings={bindings}
+            conflicts={settled}
+            actions={actions}
+            scenarios={scenarios}
+            onApplyRepair={onApplyRepair}
+          />
+        </details>
+      )}
+    </section>
+  );
+}
+
+function ConflictCards({
+  bindings,
+  conflicts,
+  actions,
+  scenarios,
+  onApplyRepair,
+}: Required<ConflictRepairPanelProps>) {
   const bindingById = useMemo(
     () => new Map(bindings.map((binding) => [binding.id, binding])),
     [bindings],
@@ -44,86 +113,65 @@ export function ConflictRepairPanel({
   );
 
   return (
-    <section className="ib-conflict-workbench" aria-labelledby="ib-conflict-workbench-title">
-      <div className="ib-section-heading">
-        <div>
-          <p className="ib-workbench-eyebrow">Deterministic repair</p>
-          <h2 id="ib-conflict-workbench-title">Conflict review</h2>
-        </div>
-        <span>
-          {conflicts.length} overlap{conflicts.length === 1 ? "" : "s"}
-        </span>
-      </div>
-      <p className="ib-reference-help">
-        Repairs are suggestions only. Nothing changes until you choose an operation. Declared
-        application scenarios are checked with the real context-stack resolver so stack-ordered
-        overlaps are not mistaken for unresolved runtime ambiguity.
-      </p>
+    <div className="ib-conflict-cards">
+      {plans.map((plan, planIndex) => {
+        const left = bindingById.get(plan.conflict.leftBindingId);
+        const right = bindingById.get(plan.conflict.rightBindingId);
+        return (
+          <article
+            className={`ib-conflict-card is-${plan.disposition}`}
+            key={`${plan.conflict.kind}:${plan.conflict.leftBindingId}:${plan.conflict.rightBindingId}`}
+          >
+            <header>
+              <div>
+                <span className="ib-conflict-disposition">
+                  {dispositionLabel(plan.disposition)}
+                </span>
+                <strong>{dispositionTitle(plan.disposition)}</strong>
+              </div>
+            </header>
+            <p>{dispositionExplanation(plan.disposition)}</p>
+            {plan.conflict.witnessContexts?.length ? (
+              <p className="ib-conflict-witness">
+                Overlap when: {plan.conflict.witnessContexts.map(contextLabel).join(" + ")}
+              </p>
+            ) : null}
 
-      {plans.length === 0 ? (
-        <div className="ib-conflict-empty">
-          <strong>No binding conflicts detected.</strong>
-          <span>The current effective profile has no overlapping shortcut sequences.</span>
-        </div>
-      ) : (
-        <div className="ib-conflict-cards">
-          {plans.map((plan, planIndex) => {
-            const left = bindingById.get(plan.conflict.leftBindingId);
-            const right = bindingById.get(plan.conflict.rightBindingId);
-            return (
-              <article
-                className={`ib-conflict-card is-${plan.disposition}`}
-                key={`${plan.conflict.kind}:${plan.conflict.leftBindingId}:${plan.conflict.rightBindingId}`}
-              >
-                <header>
-                  <div>
-                    <span className="ib-conflict-disposition">
-                      {dispositionLabel(plan.disposition)}
-                    </span>
-                    <strong>{dispositionTitle(plan.disposition)}</strong>
-                  </div>
-                  <code>{plan.conflict.kind}</code>
-                </header>
-                <p>{dispositionExplanation(plan.disposition)}</p>
-                {plan.conflict.witnessContexts?.length ? (
-                  <p className="ib-conflict-witness">
-                    Boolean-context witness: {plan.conflict.witnessContexts.join(", ")}
-                  </p>
-                ) : null}
+            <div className="ib-conflict-pair">
+              <BindingSummary binding={left} actions={actions} />
+              <span aria-hidden="true">↔</span>
+              <BindingSummary binding={right} actions={actions} />
+            </div>
 
-                <ScenarioEvidence assessments={scenarioEvidence[planIndex] ?? []} />
+            <ScenarioEvidence assessments={scenarioEvidence[planIndex] ?? []} />
 
-                <div className="ib-conflict-pair">
-                  <BindingSummary binding={left} actions={actions} />
-                  <span aria-hidden="true">↔</span>
-                  <BindingSummary binding={right} actions={actions} />
-                </div>
-
-                <div className="ib-repair-actions" aria-label="Conflict repair options">
-                  {plan.repairs.map((repair, index) =>
-                    repair.kind === "keep" ? (
-                      <div className="ib-repair-keep" key={`keep:${repair.reason}:${index}`}>
-                        <strong>{keepLabel(repair.reason)}</strong>
-                        <span>No profile change is required for this interpretation.</span>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        key={`${repair.kind}:${repairTarget(repair)}:${index}`}
-                        onClick={() => onApplyRepair(repair)}
-                      >
-                        <strong>{repairLabel(repair, bindingById, actions)}</strong>
-                        <span>{repairDescription(repair, bindingById, actions)}</span>
-                      </button>
-                    ),
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
+            <div className="ib-repair-actions" aria-label="Conflict repair options">
+              {plan.repairs.map((repair, index) => {
+                if (repair.kind === "keep") {
+                  return (
+                    <div className="ib-repair-keep" key={`keep:${repair.reason}:${index}`}>
+                      <strong>{keepLabel(repair.reason)}</strong>
+                      <span>Nothing to change.</span>
+                    </div>
+                  );
+                }
+                const label = repairLabel(repair, bindingById, actions);
+                return (
+                  <button
+                    type="button"
+                    key={`${repair.kind}:${repair.bindingId}:${index}`}
+                    onClick={() => onApplyRepair(repair, label)}
+                  >
+                    <strong>{label}</strong>
+                    <span>{repairDescription(repair, bindingById, actions)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }
 
@@ -137,15 +185,15 @@ function ScenarioEvidence({ assessments }: { assessments: readonly ConflictScena
   if (observed.length === 0) {
     return (
       <div className="ib-scenario-evidence">
-        <strong>Declared scenarios</strong>
-        <span>This overlap is not simultaneously active in any supplied application scenario.</span>
+        <strong>Where both apply</strong>
+        <span>Nowhere: these two are never active at the same time in this app.</span>
       </div>
     );
   }
 
   return (
     <div className="ib-scenario-evidence">
-      <strong>Declared scenario evidence</strong>
+      <strong>Where both apply</strong>
       <ul>
         {observed.map((assessment) => (
           <li key={assessment.scenarioId}>
@@ -163,13 +211,13 @@ function scenarioOutcomeLabel(outcome: ConflictScenarioAssessment["outcome"]): s
     case "notSimultaneouslyActive":
       return "not active together";
     case "orderedByStack":
-      return "ordered by context stack";
+      return "the one in front wins";
     case "orderedByRank":
-      return "ordered by priority / specificity";
+      return "one has priority";
     case "ambiguous":
-      return "still ambiguous";
+      return "neither wins";
     case "chordWait":
-      return "chord wait remains";
+      return "waits for the next key";
   }
 }
 
@@ -180,6 +228,7 @@ function BindingSummary({
   binding: Binding | undefined;
   actions: ReadonlyMap<string, ActionDefinition>;
 }) {
+  const layoutLabels = useContext(WorkbenchContext)?.layoutLabels;
   if (!binding) {
     return (
       <div className="ib-conflict-binding">
@@ -187,15 +236,12 @@ function BindingSummary({
       </div>
     );
   }
-  const action = actions.get(binding.action);
   return (
     <div className="ib-conflict-binding">
-      <strong>{action?.title ?? binding.action}</strong>
-      <kbd>{formatSequence(binding.sequence)}</kbd>
-      <span>{describeWhen(binding.when)}</span>
-      <small>
-        {binding.id} · priority {binding.priority ?? 0}
-      </small>
+      <strong>{actions.get(binding.action)?.title ?? binding.action}</strong>
+      <kbd>{displaySequence(binding.sequence, layoutLabels)}</kbd>
+      <span>{whenLabel(binding.when)}</span>
+      {(binding.priority ?? 0) !== 0 && <small>Priority {binding.priority}</small>}
     </div>
   );
 }
@@ -203,63 +249,52 @@ function BindingSummary({
 function dispositionLabel(disposition: ConflictDisposition): string {
   switch (disposition) {
     case "redundant":
-      return "Redundant";
+      return "Duplicate";
     case "ambiguous":
-      return "Needs a decision";
+      return "Same shortcut";
     case "orderedOverride":
-      return "Ordered override";
+      return "Already settled";
     case "chordPrefix":
-      return "Chord overlap";
+      return "Shared first key";
     case "potential":
-      return "Potential overlap";
+      return "Possible conflict";
   }
 }
 
 function dispositionTitle(disposition: ConflictDisposition): string {
   switch (disposition) {
     case "redundant":
-      return "Two equivalent bindings do the same job";
+      return "The same action has this shortcut twice";
     case "ambiguous":
-      return "Two actions have the same winning rank";
+      return "Two actions share this shortcut";
     case "orderedOverride":
-      return "Existing precedence already chooses a winner";
+      return "One of the two already has priority";
     case "chordPrefix":
-      return "One shortcut is a prefix of another";
+      return "One shortcut starts with the other";
     case "potential":
-      return "The context space is too large to prove the overlap exhaustively";
+      return "These two may overlap";
   }
 }
 
 function dispositionExplanation(disposition: ConflictDisposition): string {
   switch (disposition) {
     case "redundant":
-      return "This does not make dispatch ambiguous, but one duplicate can usually be removed to keep the profile understandable.";
+      return "It works either way. You can remove one to keep the list tidy.";
     case "ambiguous":
-      return "Without stack ordering, runtime cannot choose between different actions at the same rank. Declared scenarios below show whether the application stack already resolves that overlap.";
+      return "Neither has priority over the other. If both apply and neither is in front, the shortcut does nothing.";
     case "orderedOverride":
-      return "Priority or context specificity already orders these exact shortcuts. You can keep that intent or make the separation explicit.";
+      return "The more specific or higher-priority action runs. Keep that, or separate the two.";
     case "chordPrefix":
-      return "The shorter shortcut must wait while the longer chord could still continue. Separate their contexts or remove one if that delay is unwanted.";
+      return "After the shorter one, the app waits briefly in case you press the next key. Separate or unbind one if you do not want that delay.";
     case "potential":
-      return "The analyzer stays conservative rather than guessing. Keeping the overlap is explicit; narrowing or unbinding removes the uncertainty.";
+      return "Their conditions are too complex to check every combination. Separate or unbind one to be sure.";
   }
 }
 
 function keepLabel(
   reason: "existingPrecedence" | "potentialConflict" | "redundantSameAction",
 ): string {
-  switch (reason) {
-    case "existingPrecedence":
-      return "Keep the existing precedence";
-    case "potentialConflict":
-      return "Keep the potential overlap";
-    case "redundantSameAction":
-      return "Keep both equivalent bindings";
-  }
-}
-
-function repairTarget(repair: Exclude<ConflictRepair, { kind: "keep" }>): string {
-  return repair.bindingId;
+  return reason === "existingPrecedence" ? "Keep it as it is" : "Keep both";
 }
 
 function repairLabel(
@@ -267,8 +302,7 @@ function repairLabel(
   bindings: ReadonlyMap<string, Binding>,
   actions: ReadonlyMap<string, ActionDefinition>,
 ): string {
-  const target = bindings.get(repair.bindingId);
-  const title = target ? (actions.get(target.action)?.title ?? target.action) : repair.bindingId;
+  const title = actionTitle(repair.bindingId, bindings, actions);
   switch (repair.kind) {
     case "unbind":
       return `Unbind ${title}`;
@@ -286,15 +320,19 @@ function repairDescription(
 ): string {
   switch (repair.kind) {
     case "unbind":
-      return "Remove this binding from the effective profile.";
+      return "Take this shortcut away from the action.";
     case "prefer":
-      return `Set priority to ${repair.priority}, above the competing binding.`;
-    case "narrowContext": {
-      const other = bindings.get(repair.againstBindingId);
-      const otherTitle = other
-        ? (actions.get(other.action)?.title ?? other.action)
-        : repair.againstBindingId;
-      return `Keep it available except while ${otherTitle} applies.`;
-    }
+      return "This action runs when both apply.";
+    case "narrowContext":
+      return `Keep it, except while ${actionTitle(repair.againstBindingId, bindings, actions)} applies.`;
   }
+}
+
+function actionTitle(
+  bindingId: string,
+  bindings: ReadonlyMap<string, Binding>,
+  actions: ReadonlyMap<string, ActionDefinition>,
+): string {
+  const binding = bindings.get(bindingId);
+  return binding ? (actions.get(binding.action)?.title ?? binding.action) : bindingId;
 }

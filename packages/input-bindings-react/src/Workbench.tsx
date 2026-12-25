@@ -13,6 +13,7 @@ import {
 } from "@moritzbrantner/input-bindings";
 import { keyboardEventToStroke } from "@moritzbrantner/input-bindings-web";
 import {
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -21,6 +22,7 @@ import {
 } from "react";
 
 import { ConflictRepairPanel } from "./ConflictRepairPanel.tsx";
+import { displaySequence } from "./display.ts";
 import { KeyboardView, KeybindingEditor } from "./index.tsx";
 import { KeyContextMap } from "./KeyContextMap.tsx";
 import type {
@@ -34,12 +36,15 @@ import {
   type MobileAnalogActionOption,
   type MobileControlsOverlay,
 } from "./MobileControlsView.tsx";
-import { formatSequence, profileFromBindings } from "./model.ts";
+import { profileFromBindings } from "./model.ts";
 import { ResolutionInspector, type ResolutionHistoryEntry } from "./ResolutionInspector.tsx";
+import { useKeyboardLayoutLabels } from "./useKeyboardLayoutLabels.ts";
+import { WorkbenchContext, type WorkbenchContextValue } from "./workbench-context.ts";
 import {
   bindingsForScenario,
   deriveContextScenarios,
   scenarioContextFacts,
+  triageConflicts,
   type InputBindingsContextScenario,
   type InputBindingsKeyboardMode,
 } from "./workbench-model.ts";
@@ -125,7 +130,7 @@ export function InputBindingsWorkbench({
   onProfileChange,
   contextScenarios,
   title = "Controls",
-  description = "Browse, customize, and test application input from one reusable settings surface.",
+  description = "Change, check and try your shortcuts.",
   initialView = "bindings",
   initialMode,
   initialPresentation,
@@ -158,6 +163,21 @@ export function InputBindingsWorkbench({
         : deriveContextScenarios(effectiveBindings),
     [contextScenarios, effectiveBindings],
   );
+  const layoutLabels = useKeyboardLayoutLabels();
+  const workbench = useMemo<WorkbenchContextValue>(
+    () => ({
+      declaredScenarios: contextScenarios && contextScenarios.length > 0 ? contextScenarios : null,
+      layoutLabels,
+    }),
+    [contextScenarios, layoutLabels],
+  );
+  const openConflicts = useMemo(
+    () =>
+      triageConflicts(effectiveBindings, report.conflicts, workbench.declaredScenarios).attention,
+    [effectiveBindings, report.conflicts, workbench.declaredScenarios],
+  );
+  const [repaired, setRepaired] = useState<{ label: string; before: Profile } | null>(null);
+  const repairedRef = useRef<HTMLDivElement>(null);
 
   const [mode, setMode] = useState<InputBindingsWorkbenchMode>(
     initialMode ?? modeForView(initialView),
@@ -192,147 +212,189 @@ export function InputBindingsWorkbench({
   );
   const activeContexts = useMemo(() => scenarioContextFacts(scenario), [scenario]);
 
-  const applyRepair = (repair: ConflictRepair) => {
-    const repaired = applyConflictRepair(effectiveBindings, repair);
-    onProfileChange(profileFromBindings(registry, repaired, profile.id));
+  const applyRepair = (repair: ConflictRepair, label: string) => {
+    const bindings = applyConflictRepair(effectiveBindings, repair);
+    setRepaired({ label, before: profile });
+    onProfileChange(profileFromBindings(registry, bindings, profile.id));
+    // The pressed option disappears with its conflict, so keep the keyboard user in place.
+    queueMicrotask(() => repairedRef.current?.focus());
+  };
+
+  const changeMode = (next: InputBindingsWorkbenchMode) => {
+    setRepaired(null);
+    setMode(next);
   };
 
   return (
-    <section className={["ib-workbench", className].filter(Boolean).join(" ")}>
-      <header className="ib-workbench-header">
-        <div>
-          <p className="ib-workbench-eyebrow">Input settings</p>
-          <h1>{title}</h1>
-          <p>{description}</p>
-          <p className="ib-workbench-summary">
-            {registry.actions.length} actions · {effectiveBindings.length} bindings ·{" "}
-            {report.conflicts.length} conflict{report.conflicts.length === 1 ? "" : "s"}
-          </p>
-        </div>
-        <WorkbenchTabs mode={visibleMode} compact={compactLayout} onChange={setMode} />
-      </header>
-
-      {visibleMode === "shortcuts" && (
-        <div
-          id="ib-workbench-panel-shortcuts"
-          role="tabpanel"
-          aria-labelledby="ib-workbench-tab-shortcuts"
-          className="ib-workbench-panel"
-        >
-          <PresentationToolbar
-            presentation={visiblePresentation}
-            touchControlsAvailable={touchControlsAvailable}
-            onChange={setPresentation}
+    <WorkbenchContext value={workbench}>
+      <section className={["ib-workbench", className].filter(Boolean).join(" ")}>
+        <header className="ib-workbench-header">
+          <div>
+            <h1>{title}</h1>
+            <p>{description}</p>
+            <p className="ib-workbench-summary">
+              {registry.actions.length} actions · {effectiveBindings.length} shortcuts ·{" "}
+              {openConflicts.length} conflict{openConflicts.length === 1 ? "" : "s"}
+            </p>
+          </div>
+          <WorkbenchTabs
+            mode={visibleMode}
+            compact={compactLayout}
+            conflictCount={openConflicts.length}
+            onChange={changeMode}
           />
-          {visiblePresentation === "mobile" ? (
-            <MobileControlsView
-              registry={registry}
-              overlay={mobileOverlay}
-              analogActions={mobileAnalogActions}
-              onOverlayChange={onMobileOverlayChange}
-              onActionInput={onMobileActionInput}
-              onAnalogInput={onMobileAnalogInput}
-              gestureRuntime={mobileGestureRuntime}
-            />
-          ) : (
-            <KeybindingEditor
-              registry={registry}
-              profile={profile}
-              onProfileChange={onProfileChange}
-              compiledRegistry={compiledRegistry}
+        </header>
+
+        {visibleMode === "shortcuts" && (
+          <div
+            id="ib-workbench-panel-shortcuts"
+            role="tabpanel"
+            aria-labelledby="ib-workbench-tab-shortcuts"
+            className="ib-workbench-panel"
+          >
+            <PresentationToolbar
               presentation={visiblePresentation}
+              touchControlsAvailable={touchControlsAvailable}
+              onChange={setPresentation}
             />
-          )}
-        </div>
-      )}
+            {visiblePresentation === "mobile" ? (
+              <MobileControlsView
+                registry={registry}
+                overlay={mobileOverlay}
+                analogActions={mobileAnalogActions}
+                onOverlayChange={onMobileOverlayChange}
+                onActionInput={onMobileActionInput}
+                onAnalogInput={onMobileAnalogInput}
+                gestureRuntime={mobileGestureRuntime}
+              />
+            ) : (
+              <KeybindingEditor
+                registry={registry}
+                profile={profile}
+                onProfileChange={onProfileChange}
+                compiledRegistry={compiledRegistry}
+                presentation={visiblePresentation}
+              />
+            )}
+          </div>
+        )}
 
-      {visibleMode === "conflicts" && (
-        <div
-          id="ib-workbench-panel-conflicts"
-          role="tabpanel"
-          aria-labelledby="ib-workbench-tab-conflicts"
-          className="ib-workbench-panel"
-        >
-          <ConflictRepairPanel
-            bindings={effectiveBindings}
-            conflicts={report.conflicts}
-            actions={actionById}
-            scenarios={scenarios}
-            onApplyRepair={applyRepair}
-          />
-        </div>
-      )}
+        {visibleMode === "conflicts" && (
+          <div
+            id="ib-workbench-panel-conflicts"
+            role="tabpanel"
+            aria-labelledby="ib-workbench-tab-conflicts"
+            className="ib-workbench-panel"
+          >
+            <div
+              ref={repairedRef}
+              tabIndex={-1}
+              role="status"
+              className={repaired ? "ib-notice" : "ib-visually-hidden"}
+            >
+              {repaired && (
+                <>
+                  <span>Done: {repaired.label}.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onProfileChange(repaired.before);
+                      setRepaired(null);
+                      queueMicrotask(() => repairedRef.current?.focus());
+                    }}
+                  >
+                    Undo
+                  </button>
+                </>
+              )}
+            </div>
+            <ConflictRepairPanel
+              bindings={effectiveBindings}
+              conflicts={report.conflicts}
+              actions={actionById}
+              scenarios={scenarios}
+              onApplyRepair={applyRepair}
+            />
+          </div>
+        )}
 
-      {visibleMode === "keymap" && (
-        <div
-          id="ib-workbench-panel-keymap"
-          role="tabpanel"
-          aria-labelledby="ib-workbench-tab-keymap"
-          className="ib-workbench-panel"
-        >
-          <KeyContextMap bindings={effectiveBindings} scenarios={scenarios} actions={actionById} />
-        </div>
-      )}
+        {visibleMode === "keymap" && (
+          <div
+            id="ib-workbench-panel-keymap"
+            role="tabpanel"
+            aria-labelledby="ib-workbench-tab-keymap"
+            className="ib-workbench-panel"
+          >
+            <KeyContextMap
+              bindings={effectiveBindings}
+              scenarios={scenarios}
+              actions={actionById}
+            />
+          </div>
+        )}
 
-      {visibleMode === "preview" && (
-        <div
-          id="ib-workbench-panel-preview"
-          role="tabpanel"
-          aria-labelledby="ib-workbench-tab-preview"
-          className="ib-workbench-panel"
-        >
-          <ScenarioToolbar
-            scenarios={scenarios}
-            scenario={scenario}
-            onScenarioChange={setScenarioId}
-            keyboardMode={keyboardMode}
-            onKeyboardModeChange={setKeyboardMode}
-          />
-          <PreviewMode
-            bindings={effectiveBindings}
-            activeBindings={activeBindings}
-            actions={actionById}
-            bindingById={bindingById}
-            conflicts={report.conflicts}
-            activeContexts={activeContexts}
-            scenario={scenario}
-            keyboardMode={keyboardMode}
-          />
-        </div>
-      )}
-    </section>
+        {visibleMode === "preview" && (
+          <div
+            id="ib-workbench-panel-preview"
+            role="tabpanel"
+            aria-labelledby="ib-workbench-tab-preview"
+            className="ib-workbench-panel"
+          >
+            <ScenarioToolbar
+              scenarios={scenarios}
+              scenario={scenario}
+              onScenarioChange={setScenarioId}
+              keyboardMode={keyboardMode}
+              onKeyboardModeChange={setKeyboardMode}
+            />
+            <PreviewMode
+              bindings={effectiveBindings}
+              activeBindings={activeBindings}
+              actions={actionById}
+              bindingById={bindingById}
+              conflicts={openConflicts}
+              activeContexts={activeContexts}
+              scenario={scenario}
+              keyboardMode={keyboardMode}
+            />
+          </div>
+        )}
+      </section>
+    </WorkbenchContext>
   );
 }
 
 function WorkbenchTabs({
   mode,
   compact,
+  conflictCount,
   onChange,
 }: {
   mode: InputBindingsWorkbenchMode;
   compact: boolean;
+  conflictCount: number;
   onChange: (mode: InputBindingsWorkbenchMode) => void;
 }) {
   const tabs: readonly { id: InputBindingsWorkbenchMode; label: string; description: string }[] = [
     {
       id: "shortcuts",
       label: compact ? "Bindings" : "Shortcuts",
-      description: "Browse and edit bindings in list or device-specific presentations.",
+      description: "See and change every shortcut.",
     },
     {
       id: "conflicts",
       label: "Conflicts",
-      description: "Understand overlaps and apply explicit deterministic repairs.",
+      description: "Settle shortcuts that two actions share.",
     },
     {
       id: "keymap",
       label: "Key map",
-      description: "See what every bound input does in each context.",
+      description: "See which keys are taken and what they do in each part of the app.",
     },
     {
       id: "preview",
       label: "Try shortcuts",
-      description: "Press real keys and inspect exactly why the current context resolves them.",
+      description: "Press keys and see which action they trigger.",
     },
   ];
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -386,6 +448,11 @@ function WorkbenchTabs({
           }}
         >
           {tab.label}
+          {tab.id === "conflicts" && conflictCount > 0 && (
+            <span className="ib-tab-count" aria-hidden="true">
+              {conflictCount}
+            </span>
+          )}
         </button>
       ))}
     </div>
@@ -403,15 +470,8 @@ function PresentationToolbar({
 }) {
   return (
     <section className="ib-presentation-toolbar" aria-label="Shortcut presentation">
-      <div>
-        <p className="ib-workbench-eyebrow">Presentation</p>
-        <h2>Choose how to configure the same actions</h2>
-        <p>
-          The action registry stays authoritative while the device-specific presentation changes.
-        </p>
-      </div>
       <fieldset className="ib-mode-switch">
-        <legend>View</legend>
+        <legend>Show as</legend>
         <button
           type="button"
           aria-pressed={presentation === "list"}
@@ -486,7 +546,7 @@ function ScenarioToolbar({
   return (
     <section className="ib-scenario-toolbar" aria-label="Preview context">
       <label>
-        <span>Application context</span>
+        <span>Part of the app</span>
         <select value={scenario.id} onChange={(event) => onScenarioChange(event.target.value)}>
           {scenarios.map((candidate) => (
             <option key={candidate.id} value={candidate.id}>
@@ -497,18 +557,17 @@ function ScenarioToolbar({
       </label>
       <div className="ib-scenario-description">
         <strong>{scenario.label}</strong>
-        <span>{scenario.description ?? "Preview this configured application state."}</span>
-        <ContextStackSummary scenario={scenario} />
+        <span>{scenario.description ?? "Try the shortcuts that work here."}</span>
       </div>
       <fieldset className="ib-mode-switch">
-        <legend>Keyboard matching</legend>
+        <legend>Match keys by</legend>
         <button
           type="button"
           aria-pressed={keyboardMode === "logical"}
           className={keyboardMode === "logical" ? "is-active" : undefined}
           onClick={() => onKeyboardModeChange("logical")}
         >
-          Logical key
+          Letter
         </button>
         <button
           type="button"
@@ -516,33 +575,10 @@ function ScenarioToolbar({
           className={keyboardMode === "physical" ? "is-active" : undefined}
           onClick={() => onKeyboardModeChange("physical")}
         >
-          Physical position
+          Position
         </button>
       </fieldset>
     </section>
-  );
-}
-
-function ContextStackSummary({ scenario }: { scenario: InputBindingsContextScenario }) {
-  const stack = scenario.stack ?? [];
-  const facts = (scenario.activeContexts ?? []).filter(
-    (context) => !stack.some((layer) => layer.id === context),
-  );
-
-  if (stack.length === 0 && facts.length === 0) {
-    return <small>No application context is active.</small>;
-  }
-
-  return (
-    <small>
-      {stack.length > 0 && (
-        <span className="ib-context-stack">
-          Stack:{" "}
-          {stack.map((layer) => `${layer.id}${layer.blocksLower ? " (modal)" : ""}`).join(" → ")}
-        </span>
-      )}
-      {facts.length > 0 && <span>Facts: {facts.join(", ")}</span>}
-    </small>
   );
 }
 
@@ -567,7 +603,9 @@ function PreviewMode({
 }) {
   const captureRef = useRef<HTMLDivElement>(null);
   const historyIdRef = useRef(0);
+  const layoutLabels = useContext(WorkbenchContext)?.layoutLabels;
   const [capturing, setCapturing] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
   const [sequence, setSequence] = useState<Binding["sequence"]>([]);
   const [trace, setTrace] = useState<ResolutionTrace>(() =>
@@ -595,7 +633,9 @@ function PreviewMode({
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!capturing) {
+    // Keys only count on the panel itself, so its buttons stay usable, and Tab always moves on.
+    const leaving = event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey;
+    if (!capturing || event.target !== event.currentTarget || leaving) {
       return;
     }
     event.preventDefault();
@@ -639,7 +679,7 @@ function PreviewMode({
     historyIdRef.current += 1;
     const historyEntry: ResolutionHistoryEntry = {
       id: historyIdRef.current,
-      normalized: formatSequence([stroke]),
+      normalized: displaySequence([stroke], layoutLabels),
       physicalCode: event.code || "Unidentified",
       result: resolutionHistoryLabel(nextTrace, actions, bindingById),
     };
@@ -672,17 +712,18 @@ function PreviewMode({
         className={["ib-preview-surface", capturing ? "is-capturing" : ""]
           .filter(Boolean)
           .join(" ")}
-        tabIndex={0}
+        tabIndex={capturing ? 0 : -1}
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
-        onBlur={() => setPressedCodes(new Set())}
+        onFocus={(event) => setFocused(event.target === event.currentTarget)}
+        onBlur={() => {
+          setFocused(false);
+          setPressedCodes(new Set());
+        }}
         aria-label="Interactive keyboard shortcut preview"
       >
         <div className="ib-section-heading">
-          <div>
-            <p className="ib-workbench-eyebrow">Interactive preview</p>
-            <h2>Press your actual keyboard</h2>
-          </div>
+          <h2>Press a shortcut and see what it does</h2>
           <div className="ib-preview-actions">
             {!capturing ? (
               <button type="button" className="ib-primary-button" onClick={startCapture}>
@@ -699,36 +740,49 @@ function PreviewMode({
           </div>
         </div>
 
-        <p className="ib-preview-instruction">
-          {capturing
-            ? "Preview is active. Browser shortcuts are suppressed while this panel has focus."
-            : "Start preview, then press a shortcut. The physical keys will light up and the resolver evidence will be explained below."}
-        </p>
-
-        <KeyboardView
-          bindings={activeBindings}
-          conflicts={conflicts}
-          pressedCodes={pressedCodes}
-          highlightedSequence={sequence.filter((stroke) => "key" in stroke)}
-        />
+        <p className="ib-preview-instruction">{previewInstruction(capturing, focused)}</p>
 
         <ResolutionPanel
           resolution={trace.resolution}
           sequence={sequence}
           actions={actions}
           bindingById={bindingById}
-          keyboardMode={keyboardMode}
+          layoutLabels={layoutLabels}
         />
 
-        <ResolutionInspector
-          trace={trace}
-          history={history}
-          actions={actions}
-          bindingById={bindingById}
+        <KeyboardView
+          bindings={activeBindings}
+          conflicts={conflicts}
+          pressedCodes={pressedCodes}
+          highlightedSequence={sequence.filter((stroke) => "key" in stroke)}
+          layoutLabels={layoutLabels}
         />
+        <p className="ib-reference-help">
+          Colored keys do something here. Shortcuts your browser keeps for itself, such as closing a
+          tab, never reach this page.
+        </p>
+
+        <details className="ib-preview-evidence">
+          <summary>Why it did that, and recent keys</summary>
+          <ResolutionInspector
+            trace={trace}
+            history={history}
+            actions={actions}
+            bindingById={bindingById}
+          />
+        </details>
       </section>
     </div>
   );
+}
+
+function previewInstruction(capturing: boolean, focused: boolean): string {
+  if (!capturing) {
+    return "Needs a keyboard. Choose Start preview, then press any shortcut.";
+  }
+  return focused
+    ? "Listening. Press a shortcut, or Tab to get back to the buttons."
+    : "Paused. Click this panel to go on.";
 }
 
 function ResolutionPanel({
@@ -736,29 +790,30 @@ function ResolutionPanel({
   sequence,
   actions,
   bindingById,
-  keyboardMode,
+  layoutLabels,
 }: {
   resolution: ResolutionTrace["resolution"];
   sequence: Binding["sequence"];
   actions: ReadonlyMap<string, ActionDefinition>;
   bindingById: ReadonlyMap<string, Binding>;
-  keyboardMode: InputBindingsKeyboardMode;
+  layoutLabels: ReadonlyMap<string, string> | undefined;
 }) {
-  let title = "Waiting for input";
-  let detail = `Matching ${keyboardMode === "logical" ? "logical key values" : "physical key positions"}.`;
+  const pressed = displaySequence(sequence, layoutLabels);
+  let title = "Nothing pressed yet";
+  let detail = "The action your shortcut triggers will show here.";
   let tone = "idle";
 
   if (sequence.length > 0) {
     switch (resolution.kind) {
       case "none":
-        title = "No active binding";
-        detail = `${formatSequence(sequence)} does not resolve in this context.`;
+        title = "No action";
+        detail = `${pressed} does nothing in this part of the app.`;
         tone = "none";
         break;
       case "resolved": {
         const action = actions.get(resolution.action);
         title = action?.title ?? resolution.action;
-        detail = `${formatSequence(sequence)} resolves to ${resolution.action}.`;
+        detail = `${pressed} triggers this action here.`;
         tone = "resolved";
         break;
       }
@@ -771,8 +826,8 @@ function ResolutionPanel({
             }),
           ),
         ];
-        title = "Ambiguous shortcut";
-        detail = `${formatSequence(sequence)} matches ${actionTitles.join(", ")}.`;
+        title = "Conflict: nothing happens";
+        detail = `${pressed} is used by ${actionTitles.join(" and ")}. Settle it under Conflicts.`;
         tone = "ambiguous";
         break;
       }
@@ -786,7 +841,7 @@ function ResolutionPanel({
           ),
         ];
         title = "Waiting for the next key";
-        detail = `${formatSequence(sequence)} is a chord prefix${continuationActions.length ? ` for ${continuationActions.join(", ")}` : ""}.`;
+        detail = `${pressed} starts a longer shortcut${continuationActions.length ? ` for ${continuationActions.join(", ")}` : ""}.`;
         tone = "pending";
         break;
       }
@@ -809,11 +864,11 @@ function resolutionHistoryLabel(
 ): string {
   switch (trace.resolution.kind) {
     case "none":
-      return "No active binding";
+      return "No action";
     case "resolved":
       return actions.get(trace.resolution.action)?.title ?? trace.resolution.action;
     case "pending":
-      return `Waiting for chord (${trace.resolution.continuationBindingIds.length} continuation${trace.resolution.continuationBindingIds.length === 1 ? "" : "s"})`;
+      return "Waiting for the next key";
     case "ambiguous": {
       const actionNames = [
         ...new Set(
@@ -823,7 +878,7 @@ function resolutionHistoryLabel(
           }),
         ),
       ];
-      return `Ambiguous: ${actionNames.join(", ")}`;
+      return `Conflict: ${actionNames.join(", ")}`;
     }
   }
 }
