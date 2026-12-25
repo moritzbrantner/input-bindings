@@ -21,8 +21,7 @@ test("mobile Pages keeps keyboard configuration with touch controls", async ({ p
   await expect(presentation.getByRole("button", { name: "List" })).toBeVisible();
   await expect(presentation.getByRole("button", { name: "Keyboard" })).toBeVisible();
   await expect(presentation.getByRole("button", { name: "Mobile controls" })).toBeVisible();
-  await expect(page.getByText("Hotkeys ?", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Shortcuts ?", { exact: true })).toBeHidden();
+  await expect(page.getByText("Shortcuts on this site (?)", { exact: true })).toBeHidden();
 
   await expect(page.getByLabel("Category")).toBeHidden();
   const filters = page.getByRole("button", { name: "Filters", exact: true });
@@ -35,7 +34,7 @@ test("mobile Pages keeps keyboard configuration with touch controls", async ({ p
   const saveRow = page.getByRole("row").filter({ hasText: "Save document" });
   await expect(saveRow).toBeVisible();
 
-  await saveRow.getByRole("button", { name: "Edit", exact: true }).click();
+  await saveRow.getByRole("button", { name: /^Edit/ }).click();
   const manual = page.getByLabel("Manual shortcut entry");
   await expect(manual).toBeVisible();
   await manual.getByLabel("Manual key or code").fill("k");
@@ -55,14 +54,14 @@ test("mobile Pages keeps keyboard configuration with touch controls", async ({ p
   await page.getByRole("button", { name: "A mobile control" }).click();
 
   const inspector = page.getByLabel("Selected mobile control");
-  await expect(inspector.getByLabel("Semantic action")).toHaveValue("game.jump");
+  await expect(inspector.getByLabel("Action when pressed")).toHaveValue("game.jump");
   await inspector.getByRole("spinbutton", { name: "X", exact: true }).fill("74");
   await expect(inspector.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("74");
 
   await page.getByRole("button", { name: "Move mobile control" }).click();
-  await expect(page.getByLabel("Selected mobile control").getByLabel("Analog action")).toHaveValue(
-    "game.move",
-  );
+  await expect(
+    page.getByLabel("Selected mobile control").getByLabel("Action when moved"),
+  ).toHaveValue("game.move");
 
   await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.getByLabel("Mobile controls runtime")).toBeVisible();
@@ -161,12 +160,12 @@ test("saved v1 mobile overlays migrate their stick and look mappings", async ({ 
     .click();
 
   await page.getByRole("button", { name: "Move mobile control" }).click();
-  await expect(page.getByLabel("Selected mobile control").getByLabel("Analog action")).toHaveValue(
-    "game.move",
-  );
+  await expect(
+    page.getByLabel("Selected mobile control").getByLabel("Action when moved"),
+  ).toHaveValue("game.move");
 
   await page.getByRole("button", { name: "Look mobile control" }).click();
-  await expect(page.getByLabel("Selected mobile control").getByLabel("Analog action")).toHaveValue(
-    "game.look",
-  );
+  await expect(
+    page.getByLabel("Selected mobile control").getByLabel("Action when moved"),
+  ).toHaveValue("game.look");
 });

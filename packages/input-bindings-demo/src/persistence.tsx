@@ -69,7 +69,7 @@ function PersistenceLab() {
     <main className="site-shell">
       <header className="site-header">
         <div>
-          <p className="site-eyebrow">input-bindings / portable persistence dogfood</p>
+          <p className="site-eyebrow">input-bindings / persistence lab</p>
           <h1>Persistence &amp; presets lab</h1>
           <p>
             Inspect the same versioned configurations used by the Rust and TypeScript conformance

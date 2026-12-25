@@ -69,25 +69,27 @@ attachKeyboardRuntime(controller, {
   mode: "logical",
 });
 
+let closeHelp: (() => void) | null = null;
+
 installHint();
 
 function installHint(): void {
   const hint = document.createElement("button");
   hint.type = "button";
   hint.className = "site-shortcut-hint";
-  hint.textContent = "Shortcuts ?";
+  hint.textContent = "Shortcuts on this site (?)";
   hint.setAttribute("aria-haspopup", "dialog");
   hint.addEventListener("click", toggleHelp);
   document.body.append(hint);
 }
 
 function toggleHelp(): void {
-  const existing = document.getElementById("site-shortcut-help");
-  if (existing) {
-    existing.remove();
+  if (closeHelp) {
+    closeHelp();
     return;
   }
 
+  const opener = document.activeElement;
   const overlay = document.createElement("div");
   overlay.id = "site-shortcut-help";
   overlay.className = "site-shortcut-overlay";
@@ -97,10 +99,9 @@ function toggleHelp(): void {
   overlay.innerHTML = `
     <div class="site-shortcut-dialog">
       <div class="site-shortcut-dialog-header">
-        <h2>Site hotkeys</h2>
+        <h2>Shortcuts on this site</h2>
         <button type="button" data-close>Close</button>
       </div>
-      <p>These shortcuts are dispatched through <code>input-bindings-runtime</code>.</p>
       <dl>
         <div><dt><kbd>Alt</kbd> + <kbd>1</kbd></dt><dd>Keybinding editor</dd></div>
         <div><dt><kbd>Alt</kbd> + <kbd>2</kbd></dt><dd>Conflict lab</dd></div>
@@ -110,9 +111,24 @@ function toggleHelp(): void {
         <div><dt><kbd>?</kbd></dt><dd>Toggle this help</dd></div>
       </dl>
     </div>`;
+  closeHelp = () => {
+    closeHelp = null;
+    overlay.remove();
+    if (opener instanceof HTMLElement) {
+      opener.focus();
+    }
+  };
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay || (event.target as Element).closest?.("[data-close]")) {
-      overlay.remove();
+      closeHelp?.();
+    }
+  });
+  overlay.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeHelp?.();
+    } else if (event.key === "Tab") {
+      // Close is the only control, so focus stays on it.
+      event.preventDefault();
     }
   });
   document.body.append(overlay);
