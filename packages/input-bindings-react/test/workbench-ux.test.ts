@@ -127,12 +127,11 @@ test("shortcut task keeps presentation orthogonal to the workbench task navigati
   assert.match(html, /Shortcuts/);
   assert.match(html, /Conflicts/);
   assert.match(html, /Try shortcuts/);
-  assert.match(html, /Presentation/);
-  assert.match(html, /Choose how to configure the same actions/);
+  assert.match(html, /Show as/);
   assert.match(html, />List</);
   assert.match(html, />Keyboard</);
   assert.doesNotMatch(html, /Keyboard map/);
-  assert.match(html, /3 actions · 3 bindings · 1 conflict/);
+  assert.match(html, /3 actions · 3 shortcuts · 1 conflict/);
   assert.match(html, /Save document/);
   assert.match(html, /ib-editor ib-editor-list/);
 });
@@ -141,11 +140,11 @@ test("conflict review distinguishes stack-ordered and still-ambiguous applicatio
   const html = renderWorkbench("conflicts");
 
   assert.match(html, /Conflict review/);
-  assert.match(html, /Needs a decision/);
+  assert.match(html, /1 to settle/);
   assert.match(html, /Pause menu/);
-  assert.match(html, /ordered by context stack/);
+  assert.match(html, /the one in front wins/);
   assert.match(html, /Flat overlap/);
-  assert.match(html, /still ambiguous/);
+  assert.match(html, /neither wins/);
   assert.match(html, /Prefer Pause game/);
   assert.match(html, /Prefer Close menu/);
   assert.match(html, /Separate Pause game by context/);
@@ -156,7 +155,7 @@ test("legacy keyboard view maps to the keyboard presentation inside the shortcut
   const html = renderWorkbench("keyboard");
 
   assert.match(html, /Shortcuts/);
-  assert.match(html, /Choose how to configure the same actions/);
+  assert.match(html, /Show as/);
   assert.match(html, /Keyboard overview/);
   assert.match(html, /No action selected/);
   assert.match(html, /ib-editor ib-editor-keyboard/);
@@ -211,7 +210,7 @@ test("clicked-key inspection is scoped to bindings reachable in the selected sce
 test("preview inspector renders the same modal stack and barrier without a parallel shortcut list", () => {
   const html = renderWorkbench("preview");
 
-  assert.match(html, /Press your actual keyboard/);
+  assert.match(html, /Press a shortcut and see what it does/);
   assert.match(html, /Why this input resolved/);
   assert.match(html, /gameplay → menuOpen \(modal\)/);
   assert.match(html, /menuOpen at depth 1/);
@@ -263,12 +262,12 @@ test("the key map task shows each input branching into per-context actions", () 
   const html = renderWorkbench("keymap");
 
   assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>Key map</);
-  assert.match(html, /What each input does in each context/);
+  assert.match(html, /Which keys are taken/);
   assert.match(html, /<kbd>Escape<\/kbd>/);
   // Pause menu: the modal layer wins and blocks gameplay.
   assert.match(html, /Pause menu<\/span>.*?<strong>Close menu<\/strong>/s);
-  assert.match(html, /Shadowed: Pause game \(blocked by modal layer\)/);
+  assert.match(html, /Not here: Pause game \(blocked by the open menu or dialog\)/);
   // Flat overlap: both contexts are equally active, so Escape is ambiguous.
-  assert.match(html, /Flat overlap<\/span>.*?Ambiguous: Pause game, Close menu/s);
-  assert.match(html, /<kbd>Ctrl\+s<\/kbd>/);
+  assert.match(html, /Flat overlap<\/span>.*?Conflict: Pause game, Close menu/s);
+  assert.match(html, /<kbd>Ctrl\+S<\/kbd>/);
 });

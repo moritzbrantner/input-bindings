@@ -61,6 +61,10 @@ export type MobileControlsViewProps = {
   gestureRuntime?: MobileGestureRuntime | undefined;
 };
 
+type UndoEntry = { overlay: MobileControlsOverlay; step: string | undefined };
+
+const UNDO_LIMIT = 50;
+
 const CONTROL_DEFAULTS: Record<MobileControlKind, Omit<MobileOverlayControl, "id">> = {
   stick: {
     kind: "stick",
@@ -150,7 +154,9 @@ export function MobileControlsView({
     pointerId: number;
     offsetX: number;
     offsetY: number;
+    step: string;
   } | null>(null);
+  const dragCount = useRef(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(() => overlay.controls[0]?.id);
   const [testing, setTesting] = useState(false);
   const selected = overlay.controls.find((control) => control.id === selectedId);
@@ -167,6 +173,28 @@ export function MobileControlsView({
     [analogActions],
   );
   const editable = Boolean(onOverlayChange);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+
+  /** `step` names a gesture or field, so one drag or one typed value is taken back as a whole. */
+  const change = (next: MobileControlsOverlay, step?: string) => {
+    if (!onOverlayChange) {
+      return;
+    }
+    setUndoStack((stack) =>
+      step !== undefined && stack.at(-1)?.step === step
+        ? stack
+        : [...stack, { overlay, step }].slice(-UNDO_LIMIT),
+    );
+    onOverlayChange(next);
+  };
+
+  const undo = () => {
+    const last = undoStack.at(-1);
+    if (last && onOverlayChange) {
+      setUndoStack((stack) => stack.slice(0, -1));
+      onOverlayChange(last.overlay);
+    }
+  };
 
   useEffect(() => {
     if (selectedId && !overlay.controls.some((control) => control.id === selectedId)) {
@@ -174,23 +202,27 @@ export function MobileControlsView({
     }
   }, [overlay.controls, selectedId]);
 
-  const updateControl = (id: string, patch: Partial<Omit<MobileOverlayControl, "id" | "kind">>) => {
-    if (!onOverlayChange) {
-      return;
-    }
-    onOverlayChange({
-      ...overlay,
-      controls: overlay.controls.map((control) =>
-        control.id === id ? constrainControl({ ...control, ...patch }) : control,
-      ),
-    });
+  const updateControl = (
+    id: string,
+    patch: Partial<Omit<MobileOverlayControl, "id" | "kind">>,
+    step = `${id}:${Object.keys(patch).join()}`,
+  ) => {
+    change(
+      {
+        ...overlay,
+        controls: overlay.controls.map((control) =>
+          control.id === id ? constrainControl({ ...control, ...patch }) : control,
+        ),
+      },
+      step,
+    );
   };
 
   const setOrientation = (orientation: MobileControlsOrientation) => {
     if (!onOverlayChange || overlay.orientation === orientation) {
       return;
     }
-    onOverlayChange({ ...overlay, orientation });
+    change({ ...overlay, orientation });
   };
 
   const addControl = (kind: MobileControlKind) => {
@@ -205,7 +237,7 @@ export function MobileControlsView({
       x: CONTROL_DEFAULTS[kind].x + offset,
       y: CONTROL_DEFAULTS[kind].y + offset,
     });
-    onOverlayChange({ ...overlay, controls: [...overlay.controls, control] });
+    change({ ...overlay, controls: [...overlay.controls, control] });
     setSelectedId(id);
   };
 
@@ -214,7 +246,7 @@ export function MobileControlsView({
       return;
     }
     const nextControls = overlay.controls.filter((control) => control.id !== selected.id);
-    onOverlayChange({ ...overlay, controls: nextControls });
+    change({ ...overlay, controls: nextControls });
     setSelectedId(nextControls[0]?.id);
   };
 
@@ -232,6 +264,7 @@ export function MobileControlsView({
       pointerId: event.pointerId,
       offsetX: event.clientX - controlRect.left,
       offsetY: event.clientY - controlRect.top,
+      step: `drag:${++dragCount.current}`,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -249,7 +282,12 @@ export function MobileControlsView({
     const frameRect = frame.getBoundingClientRect();
     const x = ((event.clientX - frameRect.left - drag.offsetX) / frameRect.width) * 100;
     const y = ((event.clientY - frameRect.top - drag.offsetY) / frameRect.height) * 100;
-    updateControl(control.id, { x, y });
+    // Dragging lands on whole percents, so controls line up; the number fields take finer values.
+    const next = constrainControl({ ...control, x: Math.round(x), y: Math.round(y) });
+    // A tap wobbles by a pixel or two and must not count as a move.
+    if (next.x !== control.x || next.y !== control.y) {
+      updateControl(control.id, { x: next.x, y: next.y }, drag.step);
+    }
   };
 
   const stopDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -292,12 +330,8 @@ export function MobileControlsView({
     <section className="ib-mobile-controls" aria-labelledby="ib-mobile-controls-heading">
       <div className="ib-mobile-controls-heading">
         <div>
-          <p className="ib-workbench-eyebrow">Mobile overlay</p>
           <h2 id="ib-mobile-controls-heading">Mobile controls</h2>
-          <p>
-            Arrange touch controls over the application surface. Drag for coarse placement, then use
-            exact percentage fields for precise positioning.
-          </p>
+          <p>Drag the on-screen controls to where your thumbs reach them.</p>
         </div>
         <div className="ib-mobile-controls-modes">
           {(onActionInput || onAnalogInput || gestureRuntime) && (
@@ -322,7 +356,7 @@ export function MobileControlsView({
             </fieldset>
           )}
           <fieldset className="ib-mode-switch">
-            <legend>Preview orientation</legend>
+            <legend>Screen</legend>
             <button
               type="button"
               aria-pressed={overlay.orientation === "portrait"}
@@ -363,7 +397,7 @@ export function MobileControlsView({
             >
               <div className="ib-mobile-overlay-safe-area" aria-hidden="true" />
               <div className="ib-mobile-overlay-content" aria-hidden="true">
-                <span>Application surface</span>
+                <span>Your app or game</span>
               </div>
               {overlay.controls.map((control) => {
                 const action = control.actionId ? actionById.get(control.actionId) : undefined;
@@ -413,6 +447,15 @@ export function MobileControlsView({
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              className="ib-mobile-undo"
+              disabled={!editable || undoStack.length === 0}
+              onClick={undo}
+            >
+              Undo last change
+            </button>
 
             <div className="ib-mobile-control-palette" aria-label="Mobile control palette">
               <button type="button" disabled={!editable} onClick={() => addControl("stick")}>
@@ -489,7 +532,7 @@ export function MobileControlsView({
                   <>
                     {selected.kind === "stick" || selected.kind === "gestureZone" ? (
                       <label>
-                        <span>Analog action</span>
+                        <span>Action when moved</span>
                         {sortedAnalogActions.length > 0 ? (
                           <select
                             value={selected.analogActionId ?? ""}
@@ -500,7 +543,7 @@ export function MobileControlsView({
                               })
                             }
                           >
-                            <option value="">No analog action</option>
+                            <option value="">Nothing</option>
                             {sortedAnalogActions.map((action) => (
                               <option key={action.id} value={action.id}>
                                 {action.title}
@@ -522,7 +565,7 @@ export function MobileControlsView({
                       </label>
                     ) : (
                       <label>
-                        <span>Semantic action</span>
+                        <span>Action when pressed</span>
                         <select
                           value={selected.actionId ?? ""}
                           disabled={!editable}
@@ -532,7 +575,7 @@ export function MobileControlsView({
                             })
                           }
                         >
-                          <option value="">No direct action</option>
+                          <option value="">Nothing</option>
                           {sortedActions.map((action) => (
                             <option key={action.id} value={action.id}>
                               {action.title}
@@ -575,14 +618,13 @@ export function MobileControlsView({
                 </fieldset>
 
                 <p className="ib-mobile-control-hint">
-                  Arrow keys nudge by 1%; hold Shift for 5%. Touch and pointer dragging use the same
-                  controlled layout values.
+                  With a keyboard, arrow keys move the focused control by 1%, or 5% with Shift.
                 </p>
               </>
             ) : (
               <div className="ib-mobile-control-empty">
                 <strong>No control selected</strong>
-                <span>Add or select a control to edit its exact placement.</span>
+                <span>Add one, or tap one above to change it.</span>
               </div>
             )}
 

@@ -11,24 +11,26 @@ import {
   type DeviceClass,
   type KeyStroke,
   type Profile,
+  type WhenExpr,
 } from "@moritzbrantner/input-bindings";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { BindingRecorder } from "./BindingRecorder.tsx";
 import { conflictLabel } from "./conflict-label.ts";
+import { contextLabel, displaySequence, whenLabel } from "./display.ts";
 import { keyboardLabelForCode } from "./keyboard.ts";
 import { KeyboardLegend, KeyboardView, type KeyboardScope } from "./KeyboardView.tsx";
 import {
   contextsForWhen,
   createActionEditorIndex,
-  describeWhen,
-  formatSequence,
   nextBindingId,
   profileFromBindings,
   sequenceStartsWith,
 } from "./model.ts";
 import { ProfileTransfer } from "./ProfileTransfer.tsx";
 import { useKeyboardLayoutLabels } from "./useKeyboardLayoutLabels.ts";
+import { WorkbenchContext } from "./workbench-context.ts";
+import { triageConflicts } from "./workbench-model.ts";
 
 export type KeybindingEditorPresentation = "split" | "list" | "keyboard";
 
@@ -43,6 +45,8 @@ export type KeybindingEditorProps = {
 
 type ChangedFilter = "all" | "changed" | "default";
 type ConflictFilter = "all" | "none" | ConflictKind;
+/** The last change, so it can be announced and taken back. */
+type ChangeNotice = { message: string; before: Profile; after: Profile };
 
 export function KeybindingEditor({
   registry,
@@ -58,7 +62,22 @@ export function KeybindingEditor({
   );
   const report = useMemo(() => validateCompiledRegistry(compiled, profile), [compiled, profile]);
   const effectiveBindings = report.effectiveBindings;
+  const workbench = useContext(WorkbenchContext);
+  // Inside the workbench the Conflicts task explains the overlaps that already work, so the editor
+  // only marks the ones that need a decision.
+  const conflicts = useMemo(
+    () =>
+      workbench
+        ? triageConflicts(effectiveBindings, report.conflicts, workbench.declaredScenarios)
+            .attention
+        : report.conflicts,
+    [effectiveBindings, report.conflicts, workbench],
+  );
   const layoutLabels = useKeyboardLayoutLabels();
+  const openerRef = useRef<HTMLElement | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const [notice, setNotice] = useState<ChangeNotice | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [context, setContext] = useState("all");
@@ -88,7 +107,7 @@ export function KeybindingEditor({
   );
   const conflictsByBinding = useMemo(() => {
     const result = new Map<string, Conflict[]>();
-    for (const conflict of report.conflicts) {
+    for (const conflict of conflicts) {
       for (const id of [conflict.leftBindingId, conflict.rightBindingId]) {
         const entries = result.get(id) ?? [];
         entries.push(conflict);
@@ -96,11 +115,11 @@ export function KeybindingEditor({
       }
     }
     return result;
-  }, [report.conflicts]);
+  }, [conflicts]);
 
   const actionIndex = useMemo(
-    () => createActionEditorIndex(registry, effectiveBindings, report.conflicts),
-    [effectiveBindings, registry, report.conflicts],
+    () => createActionEditorIndex(registry, effectiveBindings, conflicts),
+    [conflicts, effectiveBindings, registry],
   );
   const sortedActions = useMemo(
     () =>
@@ -134,8 +153,8 @@ export function KeybindingEditor({
     [registry],
   );
   const conflictKinds = useMemo(
-    () => [...new Set(report.conflicts.map((conflict) => conflict.kind))].sort(),
-    [report.conflicts],
+    () => [...new Set(conflicts.map((conflict) => conflict.kind))].sort(),
+    [conflicts],
   );
   const activeFilterCount = [
     category !== "all",
@@ -219,52 +238,133 @@ export function KeybindingEditor({
     }
   }, [actionById, selectedActionId]);
 
-  const applyBindings = (bindings: Binding[]) => {
-    onProfileChange(profileFromBindings(registry, bindings, profile.id));
+  const applyProfile = (next: Profile, message: string) => {
+    setNotice({ message, before: profile, after: next });
+    // An open recorder may be editing a binding this change removed.
+    setEditing(null);
+    setConfirmingReset(false);
+    onProfileChange(next);
   };
 
-  const saveBinding = (actionId: string, bindingId: string | undefined, sequence: KeyStroke[]) => {
+  const applyBindings = (bindings: Binding[], message: string) => {
+    applyProfile(profileFromBindings(registry, bindings, profile.id), message);
+  };
+
+  // For changes that remove the button that was just pressed, which would drop keyboard focus.
+  const focusNotice = () => {
+    openerRef.current = null;
+    queueMicrotask(() => noticeRef.current?.focus({ preventScroll: true }));
+  };
+
+  // Undo is only offered while the profile is still the one this change produced.
+  const canUndo = notice !== null && sameProfile(notice.after, profile);
+
+  const titleOf = (actionId: string) => actionById.get(actionId)?.title ?? actionId;
+
+  const openRecorder = (actionId: string, bindingId?: string) => {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setShortcutRecorderOpen(false);
+    setSelectedActionId(actionId);
+    setEditing(bindingId ? { actionId, bindingId } : { actionId });
+  };
+
+  // Put the keyboard user, and the scroll position, back where the recorder was opened.
+  const returnToOpener = () => {
+    const opener = openerRef.current;
+    queueMicrotask(() => {
+      if (opener?.isConnected && opener !== document.body) {
+        opener.focus({ preventScroll: true });
+        opener.scrollIntoView({ block: "center" });
+      }
+    });
+  };
+
+  const closeRecorder = () => {
+    setEditing(null);
+    setShortcutRecorderOpen(false);
+    returnToOpener();
+  };
+
+  const saveBinding = (
+    actionId: string,
+    bindingId: string | undefined,
+    sequence: KeyStroke[],
+    replacedBindingIds: readonly string[],
+  ) => {
+    const replaced = new Set(replacedBindingIds);
+    const kept = effectiveBindings.filter((binding) => !replaced.has(binding.id));
+    const takenFrom = [
+      ...new Set(
+        effectiveBindings
+          .filter((binding) => replaced.has(binding.id))
+          .map((binding) => titleOf(binding.action)),
+      ),
+    ];
+    const message =
+      `${titleOf(actionId)} now uses ${displaySequence(sequence, layoutLabels)}.` +
+      (takenFrom.length ? ` Removed it from ${takenFrom.join(", ")}.` : "");
     if (bindingId) {
-      const existing = bindingById.get(bindingId);
-      if (!existing) {
+      if (!bindingById.has(bindingId)) {
         return;
       }
       applyBindings(
-        effectiveBindings.map((binding) =>
+        kept.map((binding) =>
           binding.id === bindingId ? { ...binding, sequence: structuredClone(sequence) } : binding,
         ),
+        message,
       );
-      setSelectedActionId(actionId);
       setSelectedBindingId(bindingId);
     } else {
       const binding: Binding = {
         id: nextBindingId(actionId, effectiveBindings),
         action: actionId,
         sequence: structuredClone(sequence),
-        when: { op: "always" },
+        when: whenForNewBinding(actionById.get(actionId)),
         priority: 0,
       };
-      applyBindings([...effectiveBindings, binding]);
-      setSelectedActionId(actionId);
+      applyBindings([...kept, binding], message);
       setSelectedBindingId(binding.id);
     }
-    setEditing(null);
+    setSelectedActionId(actionId);
+    closeRecorder();
   };
 
-  const removeBinding = (bindingId: string) => {
-    applyBindings(effectiveBindings.filter((binding) => binding.id !== bindingId));
-    if (selectedBindingId === bindingId) {
+  const removeBinding = (binding: Binding) => {
+    applyBindings(
+      effectiveBindings.filter((candidate) => candidate.id !== binding.id),
+      `Removed ${displaySequence(binding.sequence, layoutLabels)} from ${titleOf(binding.action)}.`,
+    );
+    if (selectedBindingId === binding.id) {
       setSelectedBindingId(undefined);
     }
+    focusNotice();
   };
 
   const resetAction = (action: ActionDefinition) => {
     const otherBindings = effectiveBindings.filter((binding) => binding.action !== action.id);
     const defaults = (action.defaults ?? []).map((binding) => structuredClone(binding));
-    applyBindings([...otherBindings, ...defaults]);
+    applyBindings(
+      [...otherBindings, ...defaults],
+      `${action.title} is back to its default shortcut.`,
+    );
     setSelectedActionId(action.id);
     setSelectedBindingId(defaults[0]?.id);
+    focusNotice();
   };
+
+  const clearFilters = () => {
+    setQuery("");
+    setCategory("all");
+    setContext("all");
+    setDevice("all");
+    setChangedFilter("all");
+    setConflictFilter("all");
+    setShortcutFilter([]);
+    setKeyboardFilter(null);
+  };
+
+  const groups = groupByTopCategory(filteredActions);
 
   const editingBinding = editing?.bindingId ? bindingById.get(editing.bindingId) : undefined;
   const editingSequence = editingBinding?.sequence.filter(isKeyStroke) ?? [];
@@ -298,8 +398,17 @@ export function KeybindingEditor({
           />
         </label>
         <div className="ib-shortcut-filter">
-          <button type="button" onClick={() => setShortcutRecorderOpen(true)}>
-            {shortcutFilter.length ? formatSequence(shortcutFilter) : "Filter by pressed shortcut"}
+          <button
+            type="button"
+            onClick={(event) => {
+              openerRef.current = event.currentTarget;
+              setEditing(null);
+              setShortcutRecorderOpen(true);
+            }}
+          >
+            {shortcutFilter.length
+              ? `Showing ${displaySequence(shortcutFilter, layoutLabels)}`
+              : "Find by pressing keys"}
           </button>
           {shortcutFilter.length > 0 && (
             <button
@@ -313,7 +422,7 @@ export function KeybindingEditor({
         </div>
         <button
           type="button"
-          className="ib-mobile-filters-toggle"
+          className="ib-filters-toggle"
           aria-expanded={mobileFiltersOpen}
           aria-controls="ib-advanced-filters"
           onClick={() => setMobileFiltersOpen((open) => !open)}
@@ -332,7 +441,13 @@ export function KeybindingEditor({
             onChange={setCategory}
             options={categories}
           />
-          <FilterSelect label="Context" value={context} onChange={setContext} options={contexts} />
+          <FilterSelect
+            label="Works in"
+            value={context}
+            onChange={setContext}
+            options={contexts}
+            optionLabel={contextLabel}
+          />
           <FilterSelect
             label="Device"
             value={device}
@@ -340,16 +455,20 @@ export function KeybindingEditor({
             options={devices}
           />
           <FilterSelect
-            label="Customization"
+            label="Changed"
             value={changedFilter}
             onChange={(value) => setChangedFilter(value as ChangedFilter)}
             options={["changed", "default"]}
+            optionLabel={(option) => (option === "changed" ? "Changed by you" : "Still default")}
           />
           <FilterSelect
             label="Conflict"
             value={conflictFilter}
             onChange={(value) => setConflictFilter(value as ConflictFilter)}
             options={["none", ...conflictKinds]}
+            optionLabel={(option) =>
+              option === "none" ? "No conflict" : conflictLabel(option as ConflictKind)
+            }
           />
         </div>
         <div className="ib-toolbar-actions">
@@ -358,13 +477,80 @@ export function KeybindingEditor({
               Clear keyboard filter: {keyboardLabelForCode(keyboardFilter.code, layoutLabels)}
             </button>
           )}
-          <button type="button" onClick={() => onProfileChange({ id: profile.id, patches: [] })}>
+          <button
+            type="button"
+            disabled={profile.patches.length === 0}
+            aria-expanded={confirmingReset}
+            onClick={(event) => {
+              openerRef.current = event.currentTarget;
+              setConfirmingReset(true);
+            }}
+          >
             Reset all
           </button>
           <button type="button" onClick={() => setTransferOpen((open) => !open)}>
             Import / export
           </button>
         </div>
+      </div>
+
+      {confirmingReset && profile.patches.length > 0 && (
+        <div className="ib-confirm" role="group" aria-label="Confirm reset">
+          <p>Put every shortcut back to its default? Your changes will be lost.</p>
+          <button
+            type="button"
+            onClick={() => {
+              applyProfile({ id: profile.id, patches: [] }, "All shortcuts are back to default.");
+              focusNotice();
+            }}
+          >
+            Yes, reset every shortcut
+          </button>
+          <button
+            type="button"
+            autoFocus
+            className="ib-primary-button"
+            onClick={() => {
+              setConfirmingReset(false);
+              returnToOpener();
+            }}
+          >
+            Keep my changes
+          </button>
+        </div>
+      )}
+
+      <div
+        ref={noticeRef}
+        tabIndex={-1}
+        role="status"
+        className={notice ? "ib-notice" : "ib-visually-hidden"}
+      >
+        {notice && (
+          <>
+            <span>{notice.message}</span>
+            {canUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  applyProfile(notice.before, "Change undone.");
+                  focusNotice();
+                }}
+              >
+                Undo
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                returnToOpener();
+              }}
+            >
+              Close
+            </button>
+          </>
+        )}
       </div>
 
       {!report.valid && (
@@ -387,7 +573,7 @@ export function KeybindingEditor({
           compiledRegistry={compiled}
           profile={profile}
           onApply={(next) => {
-            onProfileChange(next);
+            applyProfile(next, "Imported shortcuts are in use.");
             setTransferOpen(false);
           }}
           onClose={() => setTransferOpen(false)}
@@ -396,30 +582,36 @@ export function KeybindingEditor({
 
       {shortcutRecorderOpen && (
         <BindingRecorder
-          title="Shortcut filter"
+          title="Find an action by its shortcut"
           initialSequence={shortcutFilter}
           allBindings={effectiveBindings}
-          allConflicts={report.conflicts}
+          allConflicts={conflicts}
+          actions={actionById}
           layoutLabels={layoutLabels}
-          onCancel={() => setShortcutRecorderOpen(false)}
+          onCancel={closeRecorder}
           onSave={(sequence) => {
             setShortcutFilter(sequence);
-            setShortcutRecorderOpen(false);
+            closeRecorder();
           }}
         />
       )}
 
       {editing && (
         <BindingRecorder
-          title={`${editing.bindingId ? "Edit" : "Add"} binding for ${actionById.get(editing.actionId)?.title ?? editing.actionId}`}
+          key={`${editing.actionId}:${editing.bindingId ?? ""}`}
+          title={`${editing.bindingId ? "Edit" : "Add"} binding for ${titleOf(editing.actionId)}`}
           initialSequence={editingSequence}
           allBindings={effectiveBindings}
-          allConflicts={report.conflicts}
+          allConflicts={conflicts}
+          actions={actionById}
           actionId={editing.actionId}
           existingBinding={editingBinding}
+          when={whenForNewBinding(actionById.get(editing.actionId))}
           layoutLabels={layoutLabels}
-          onCancel={() => setEditing(null)}
-          onSave={(sequence) => saveBinding(editing.actionId, editing.bindingId, sequence)}
+          onCancel={closeRecorder}
+          onSave={(sequence, replacedBindingIds) =>
+            saveBinding(editing.actionId, editing.bindingId, sequence, replacedBindingIds)
+          }
         />
       )}
 
@@ -428,100 +620,124 @@ export function KeybindingEditor({
           <div className="ib-table" role="table" aria-label="Keybindings">
             <div className="ib-table-head" role="row">
               <span role="columnheader">Action</span>
-              <span role="columnheader">Bindings</span>
+              <span role="columnheader">Shortcuts</span>
               <span role="columnheader">Details</span>
             </div>
-            {filteredActions.map((action) => {
-              const metadata = actionIndex.get(action.id);
-              const bindings = metadata?.bindings ?? [];
-              const changed = metadata?.changed ?? false;
-              const canAddKeyboard = (action.allowedDevices ?? []).includes("keyboard");
-              const actionSelected = selectedActionId === action.id;
-              return (
-                <div
-                  className={["ib-row", actionSelected ? "is-selected" : ""]
-                    .filter(Boolean)
-                    .join(" ")}
-                  role="row"
-                  key={action.id}
-                  onClick={() => {
-                    setSelectedActionId(action.id);
-                    if (keyboardScope === "visible") {
-                      setKeyboardScope("selectedAction");
-                    }
-                  }}
-                >
-                  <div className="ib-action" role="cell">
-                    <div className="ib-action-title-line">
-                      <strong>{action.title}</strong>
-                      {changed && <span className="ib-state-label">Changed</span>}
-                    </div>
-                    <code>{action.id}</code>
-                    {action.description && <p>{action.description}</p>}
-                    <span className="ib-muted">{categoryLabel(action) || "Uncategorized"}</span>
-                  </div>
-                  <div className="ib-binding-list" role="cell">
-                    {bindings.length === 0 && <span className="ib-muted">Unbound</span>}
-                    {bindings.map((binding) => (
-                      <BindingEntry
-                        key={binding.id}
-                        binding={binding}
-                        selected={selectedBindingId === binding.id}
-                        conflicts={conflictsByBinding.get(binding.id) ?? []}
-                        bindingById={bindingById}
-                        actionById={actionById}
-                        onSelect={() => {
-                          setSelectedActionId(action.id);
-                          setSelectedBindingId(binding.id);
-                          setKeyboardScope("selectedAction");
-                        }}
-                        onEdit={
-                          binding.sequence.every(isKeyStroke)
-                            ? () => setEditing({ actionId: action.id, bindingId: binding.id })
-                            : undefined
-                        }
-                        onRemove={() => removeBinding(binding.id)}
-                      />
-                    ))}
-                    <button
-                      type="button"
-                      disabled={!canAddKeyboard}
-                      onClick={(event) => {
-                        event.stopPropagation();
+            {groups.map(([group, actions]) => (
+              <div role="rowgroup" key={group} aria-label={group}>
+                <div className="ib-group-heading" role="row">
+                  <span role="rowheader">{group}</span>
+                </div>
+                {actions.map((action) => {
+                  const metadata = actionIndex.get(action.id);
+                  const bindings = metadata?.bindings ?? [];
+                  const changed = metadata?.changed ?? false;
+                  const canAddKeyboard = (action.allowedDevices ?? []).includes("keyboard");
+                  const actionSelected = selectedActionId === action.id;
+                  const subcategory = (action.categoryPath ?? []).slice(1).join(" / ");
+                  return (
+                    <div
+                      className={["ib-row", actionSelected ? "is-selected" : ""]
+                        .filter(Boolean)
+                        .join(" ")}
+                      role="row"
+                      key={action.id}
+                      onClick={() => {
                         setSelectedActionId(action.id);
-                        setEditing({ actionId: action.id });
+                        if (presentation === "split" && keyboardScope === "visible") {
+                          setKeyboardScope("selectedAction");
+                        }
                       }}
                     >
-                      Add binding
-                    </button>
-                  </div>
-                  <div className="ib-details" role="cell">
-                    <span>Repeat: {action.repeatPolicy ?? "never"}</span>
-                    <span>Devices: {(action.allowedDevices ?? []).join(", ") || "none"}</span>
-                    {action.provenance && (
-                      <span>
-                        Source: {action.provenance.source}
-                        {action.provenance.version ? ` ${action.provenance.version}` : ""}
-                      </span>
-                    )}
-                    {changed && (
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          resetAction(action);
-                        }}
-                      >
-                        Reset action
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            {filteredActions.length === 0 && (
-              <p className="ib-empty">No actions match the current filters.</p>
-            )}
+                      <div className="ib-action" role="cell">
+                        <div className="ib-action-title-line">
+                          <strong>{action.title}</strong>
+                          {changed && <span className="ib-state-label">Changed</span>}
+                        </div>
+                        {action.description && <p>{action.description}</p>}
+                        {subcategory && <span className="ib-muted">{subcategory}</span>}
+                      </div>
+                      <div className="ib-binding-list" role="cell">
+                        {bindings.length === 0 && <span className="ib-muted">No shortcut</span>}
+                        {bindings.map((binding) => (
+                          <BindingEntry
+                            key={binding.id}
+                            binding={binding}
+                            actionTitle={action.title}
+                            layoutLabels={layoutLabels}
+                            selected={selectedBindingId === binding.id}
+                            conflicts={conflictsByBinding.get(binding.id) ?? []}
+                            bindingById={bindingById}
+                            actionById={actionById}
+                            onSelect={() => {
+                              setSelectedActionId(action.id);
+                              setSelectedBindingId(binding.id);
+                              if (presentation === "split") {
+                                setKeyboardScope("selectedAction");
+                              }
+                            }}
+                            onEdit={
+                              binding.sequence.every(isKeyStroke)
+                                ? () => openRecorder(action.id, binding.id)
+                                : undefined
+                            }
+                            onRemove={() => removeBinding(binding)}
+                          />
+                        ))}
+                        <button
+                          type="button"
+                          disabled={!canAddKeyboard}
+                          aria-label={`Add binding for ${action.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openRecorder(action.id);
+                          }}
+                        >
+                          Add binding
+                        </button>
+                      </div>
+                      <div className="ib-details" role="cell">
+                        {changed && (
+                          <button
+                            type="button"
+                            aria-label={`Reset action ${action.title}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              resetAction(action);
+                            }}
+                          >
+                            Reset action
+                          </button>
+                        )}
+                        <details onClick={(event) => event.stopPropagation()}>
+                          <summary aria-label={`More about ${action.title}`}>More</summary>
+                          <span>Id: {action.id}</span>
+                          <span>
+                            Holding the key:{" "}
+                            {action.repeatPolicy === "allow" ? "repeats it" : "runs it once"}
+                          </span>
+                          <span>Devices: {(action.allowedDevices ?? []).join(", ") || "none"}</span>
+                          {action.provenance && (
+                            <span>
+                              Comes from: {action.provenance.source}
+                              {action.provenance.version ? ` ${action.provenance.version}` : ""}
+                            </span>
+                          )}
+                        </details>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+        {filteredActions.length === 0 && (
+          <div className="ib-empty">
+            <p>No action matches your search and filters.</p>
+            <button type="button" onClick={clearFilters}>
+              Show all actions
+            </button>
           </div>
         )}
 
@@ -531,8 +747,8 @@ export function KeybindingEditor({
               <div>
                 <h2 id="ib-keyboard-heading">Keyboard overview</h2>
                 <p>
-                  Inspect occupied keys spatially. Logical shortcuts follow your browser keyboard
-                  layout when available; physical shortcuts stay on their exact key positions.
+                  Colored keys are taken. Click one to see what it does and change it. The letters
+                  follow your keyboard layout where the browser reports it.
                 </p>
               </div>
               <label>
@@ -541,21 +757,44 @@ export function KeybindingEditor({
                   value={keyboardScope}
                   onChange={(event) => setKeyboardScope(event.target.value as KeyboardScope)}
                 >
+                  <option value="visible">All listed actions</option>
                   <option value="selectedAction">Selected action</option>
-                  <option value="context">Current context filter</option>
-                  <option value="visible">Visible actions</option>
+                  <option value="context">Actions in the “Works in” filter</option>
                   <option value="conflicts">Conflicts only</option>
                 </select>
               </label>
             </div>
             <div className="ib-keyboard-selection" aria-live="polite">
               <strong>{selectedAction?.title ?? "No action selected"}</strong>
-              {selectedBindingId && <span>Binding: {selectedBindingId}</span>}
-              {keyboardFilter && (
+              {!selectedAction && <span>Click a colored key below.</span>}
+              {selectedBinding && (
                 <span>
-                  Keyboard selection: {keyboardLabelForCode(keyboardFilter.code, layoutLabels)} ·{" "}
-                  {keyboardFilter.bindingIds.length} binding(s)
+                  {displaySequence(selectedBinding.sequence, layoutLabels)} ·{" "}
+                  {whenLabel(selectedBinding.when)}
                 </span>
+              )}
+              {keyboardFilter && keyboardFilter.bindingIds.length > 1 && (
+                <div className="ib-keyboard-choices">
+                  <span>
+                    {keyboardLabelForCode(keyboardFilter.code, layoutLabels)} is also part of:
+                  </span>
+                  {keyboardFilter.bindingIds.map((id) => {
+                    const binding = bindingById.get(id);
+                    return binding && id !== selectedBindingId ? (
+                      <button
+                        type="button"
+                        key={id}
+                        onClick={() => {
+                          setSelectedActionId(binding.action);
+                          setSelectedBindingId(id);
+                        }}
+                      >
+                        {titleOf(binding.action)}{" "}
+                        <kbd>{displaySequence(binding.sequence, layoutLabels)}</kbd>
+                      </button>
+                    ) : null;
+                  })}
+                </div>
               )}
               {selectedAction && (
                 <div
@@ -565,22 +804,20 @@ export function KeybindingEditor({
                   {selectedBinding?.sequence.every(isKeyStroke) && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setEditing({ actionId: selectedAction.id, bindingId: selectedBinding.id })
-                      }
+                      onClick={() => openRecorder(selectedAction.id, selectedBinding.id)}
                     >
                       Edit binding
                     </button>
                   )}
                   {selectedBinding && (
-                    <button type="button" onClick={() => removeBinding(selectedBinding.id)}>
-                      Disable binding
+                    <button type="button" onClick={() => removeBinding(selectedBinding)}>
+                      Remove binding
                     </button>
                   )}
                   <button
                     type="button"
                     disabled={!selectedActionSupportsKeyboard}
-                    onClick={() => setEditing({ actionId: selectedAction.id })}
+                    onClick={() => openRecorder(selectedAction.id)}
                   >
                     Add binding
                   </button>
@@ -594,7 +831,7 @@ export function KeybindingEditor({
             </div>
             <KeyboardView
               bindings={effectiveBindings}
-              conflicts={report.conflicts}
+              conflicts={conflicts}
               selectedActionId={selectedActionId}
               selectedBindingId={selectedBindingId}
               scope={keyboardScope}
@@ -613,6 +850,7 @@ export function KeybindingEditor({
                 }
               }}
             />
+            <p className="ib-keyboard-swipe">Swipe the keyboard sideways to see the rest of it.</p>
             <KeyboardLegend />
           </aside>
         )}
@@ -621,8 +859,35 @@ export function KeybindingEditor({
   );
 }
 
+function sameProfile(left: Profile, right: Profile): boolean {
+  return left === right || JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** An added shortcut works where the action's default one does, not everywhere. */
+function whenForNewBinding(action: ActionDefinition | undefined): WhenExpr {
+  return structuredClone(action?.defaults?.[0]?.when ?? { op: "always" });
+}
+
+function groupByTopCategory(
+  actions: readonly ActionDefinition[],
+): readonly (readonly [string, readonly ActionDefinition[]])[] {
+  const groups = new Map<string, ActionDefinition[]>();
+  for (const action of actions) {
+    const group = action.categoryPath?.[0] ?? "Other";
+    const entries = groups.get(group);
+    if (entries) {
+      entries.push(action);
+    } else {
+      groups.set(group, [action]);
+    }
+  }
+  return [...groups];
+}
+
 function BindingEntry({
   binding,
+  actionTitle,
+  layoutLabels,
   selected,
   conflicts,
   bindingById,
@@ -632,6 +897,8 @@ function BindingEntry({
   onRemove,
 }: {
   binding: Binding;
+  actionTitle: string;
+  layoutLabels: ReadonlyMap<string, string>;
   selected: boolean;
   conflicts: Conflict[];
   bindingById: ReadonlyMap<string, Binding>;
@@ -640,6 +907,7 @@ function BindingEntry({
   onEdit?: (() => void) | undefined;
   onRemove: () => void;
 }) {
+  const shortcut = displaySequence(binding.sequence, layoutLabels);
   return (
     <div
       className={["ib-binding", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
@@ -652,22 +920,28 @@ function BindingEntry({
         <button
           type="button"
           className="ib-binding-shortcut"
-          aria-pressed={selected}
-          onClick={onSelect}
+          aria-label={`${shortcut}, ${onEdit ? "change" : "select"} shortcut for ${actionTitle}`}
+          title={onEdit ? "Click to change" : undefined}
+          onClick={onEdit}
         >
-          <kbd>{formatSequence(binding.sequence)}</kbd>
+          <kbd>{shortcut}</kbd>
         </button>
-        <span className="ib-context">{describeWhen(binding.when)}</span>
+        <span className="ib-context">{whenLabel(binding.when)}</span>
         <button
           type="button"
           disabled={!onEdit}
-          title={onEdit ? undefined : "Keyboard recorder does not edit this device binding."}
+          aria-label={`Edit ${shortcut} for ${actionTitle}`}
+          title={onEdit ? undefined : "Only keyboard shortcuts can be edited here."}
           onClick={onEdit}
         >
           Edit
         </button>
-        <button type="button" onClick={onRemove}>
-          Disable
+        <button
+          type="button"
+          aria-label={`Remove ${shortcut} from ${actionTitle}`}
+          onClick={onRemove}
+        >
+          Remove
         </button>
       </div>
       {conflicts.length > 0 && (
@@ -683,7 +957,7 @@ function BindingEntry({
               <li key={`${conflict.kind}-${otherId}`}>
                 {conflictLabel(conflict.kind)} with {otherAction?.title ?? other?.action ?? otherId}
                 {conflict.witnessContexts?.length
-                  ? ` when ${conflict.witnessContexts.join(", ")}`
+                  ? ` (${conflict.witnessContexts.map(contextLabel).join(", ")})`
                   : ""}
               </li>
             );
@@ -699,11 +973,13 @@ function FilterSelect({
   value,
   onChange,
   options,
+  optionLabel = capitalize,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: readonly string[];
+  optionLabel?: (option: string) => string;
 }) {
   return (
     <label className="ib-filter-select">
@@ -712,7 +988,7 @@ function FilterSelect({
         <option value="all">All</option>
         {options.map((option) => (
           <option value={option} key={option}>
-            {prettyLabel(option)}
+            {optionLabel(option)}
           </option>
         ))}
       </select>
@@ -724,6 +1000,6 @@ function categoryLabel(action: ActionDefinition): string {
   return (action.categoryPath ?? []).join(" / ");
 }
 
-function prettyLabel(value: string): string {
-  return value.replace(/([A-Z])/g, " $1").replace(/^./, (character) => character.toUpperCase());
+function capitalize(value: string): string {
+  return value.replace(/^./, (character) => character.toUpperCase());
 }

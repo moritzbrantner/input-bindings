@@ -91,7 +91,7 @@ function PlatformLab() {
     <main className="site-shell">
       <header className="site-header">
         <div>
-          <p className="site-eyebrow">input-bindings / platform conflict dogfood</p>
+          <p className="site-eyebrow">input-bindings / platform lab</p>
           <h1>Platform &amp; layout conflict catalog</h1>
           <p>
             Compare application bindings with documented browser, operating-system, accessibility,

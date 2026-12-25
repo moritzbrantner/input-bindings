@@ -119,9 +119,7 @@ async function assertState(page: Page, state: State): Promise<void> {
       await expect(page.getByRole("heading", { name: "Conflict review" })).toBeVisible();
       break;
     case "keymap":
-      await expect(
-        page.getByRole("heading", { name: "What each input does in each context" }),
-      ).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Which keys are taken" })).toBeVisible();
       break;
     case "preview":
       await expect(page.getByRole("button", { name: "Start preview" })).toBeVisible();
@@ -138,7 +136,7 @@ async function runEvent(page: Page, event: string): Promise<void> {
       await page
         .getByRole("searchbox", { name: "Search actions or shortcuts" })
         .fill("Save document");
-      await saveRow(page).getByRole("button", { name: "Edit", exact: true }).click();
+      await saveRow(page).getByRole("button", { name: /^Edit/ }).click();
       break;
     case "CANCEL":
       await recorder(page).getByRole("button", { name: "Cancel", exact: true }).click();
@@ -152,6 +150,7 @@ async function runEvent(page: Page, event: string): Promise<void> {
     }
     case "RESET":
       await page.getByRole("button", { name: "Reset all", exact: true }).click();
+      await page.getByRole("button", { name: "Yes, reset every shortcut" }).click();
       break;
     case "CONFLICTS":
       await tabs(page).getByRole("tab", { name: "Conflicts", exact: true }).click();

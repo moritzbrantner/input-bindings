@@ -53,7 +53,7 @@ test("keyboard presentation keeps ordinary shortcut editing available", async ({
   await expect(page.getByText("Pause game", { exact: true })).toBeVisible();
   const actions = page.getByLabel("Selected shortcut actions");
   await expect(actions.getByRole("button", { name: "Edit binding" })).toBeVisible();
-  await expect(actions.getByRole("button", { name: "Disable binding" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Remove binding" })).toBeVisible();
   await expect(actions.getByRole("button", { name: "Add binding" })).toBeVisible();
 
   await actions.getByRole("button", { name: "Edit binding" }).click();
@@ -89,8 +89,8 @@ test("conflict repair is a separate keyboard-operable workflow", async ({ page }
   await openStory(page, "conflicts");
 
   await expect(page.getByRole("heading", { name: "Conflict review" })).toBeVisible();
-  await expect(page.getByText("ordered by context stack", { exact: true })).toBeVisible();
-  await expect(page.getByText("still ambiguous", { exact: true })).toBeVisible();
+  await expect(page.getByText("the one in front wins", { exact: true })).toBeVisible();
+  await expect(page.getByText("neither wins", { exact: true })).toBeVisible();
 
   const preferPause = page.getByRole("button", { name: /Prefer Pause game/ });
   await preferPause.focus();
@@ -98,14 +98,18 @@ test("conflict repair is a separate keyboard-operable workflow", async ({ page }
   await page.keyboard.press("Enter");
 
   await expect(page.getByTestId("profile-state")).toHaveText("Profile patches: 1");
-  await expect(page.getByText("Ordered override", { exact: true })).toBeVisible();
+  await expect(page.getByText("No conflicts to settle.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Done: Prefer Pause game.", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByTestId("profile-state")).toHaveText("Profile patches: 0");
 });
 
 test("live preview is explicitly activated and announces the resolution", async ({ page }) => {
   await openStory(page, "preview");
 
   await expect(page.getByLabel("Preview context")).toBeVisible();
-  await expect(page.getByLabel("Application context")).toHaveValue("global");
+  await expect(page.getByLabel("Part of the app")).toHaveValue("global");
   await expect(page.getByLabel("Interactive keyboard shortcut preview")).toBeVisible();
 
   await page.getByRole("button", { name: "Start preview" }).click();
@@ -114,7 +118,7 @@ test("live preview is explicitly activated and announces the resolution", async 
 
   await page.keyboard.press("Control+Shift+P");
   await expect(page.locator(".ib-resolution > strong")).toHaveText("Command palette");
-  await expect(page.getByText(/resolves to global\.commandPalette/)).toBeVisible();
+  await expect(page.getByText(/Ctrl\+Shift\+P triggers this action/)).toBeVisible();
 
   await page.getByRole("button", { name: "Stop preview" }).click();
   await expect(page.getByRole("button", { name: "Start preview" })).toBeVisible();
@@ -187,7 +191,7 @@ test("mobile settings support exact binding edits and an editable touch overlay"
   await expect(saveRow).toBeVisible();
   await expect(saveRow.getByText("Save the active editor document.")).toBeHidden();
 
-  await saveRow.getByRole("button", { name: "Edit", exact: true }).click();
+  await saveRow.getByRole("button", { name: /^Edit/ }).click();
   const manual = page.getByLabel("Manual shortcut entry");
   await expect(manual).toBeVisible();
   const manualKey = manual.getByLabel("Manual key or code");
@@ -198,7 +202,7 @@ test("mobile settings support exact binding edits and an editable touch overlay"
   await altGraph.check();
   await manualKey.fill("k");
   await setShortcut.click();
-  await expect(page.locator(".ib-capture strong")).toHaveText("AltGr+k");
+  await expect(page.locator(".ib-capture strong")).toHaveText("AltGr+K");
   await altGraph.uncheck();
 
   await manualKey.fill("Control");
@@ -227,7 +231,7 @@ test("mobile settings support exact binding edits and an editable touch overlay"
 
   await page.getByRole("button", { name: "A mobile control" }).click();
   const inspector = page.getByLabel("Selected mobile control");
-  await expect(inspector.getByLabel("Semantic action")).toHaveValue("game.jump");
+  await expect(inspector.getByLabel("Action when pressed")).toHaveValue("game.jump");
   await inspector.getByRole("spinbutton", { name: "X", exact: true }).fill("76");
   await expect(inspector.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("76");
 

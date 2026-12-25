@@ -250,7 +250,7 @@ function App() {
     <main className="site-shell runtime-shell">
       <header className="site-header">
         <div>
-          <p className="site-eyebrow">input-bindings / device dogfood</p>
+          <p className="site-eyebrow">input-bindings / device lab</p>
           <h1>Mouse + gamepad device lab</h1>
           <p>
             Every event below enters the same runtime controller. The handler receives semantic

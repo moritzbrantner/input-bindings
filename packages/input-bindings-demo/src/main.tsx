@@ -32,6 +32,7 @@ import "./site.css";
 const STORAGE_KEY = "input-bindings-demo-profile-v1";
 const MOBILE_OVERLAY_STORAGE_KEY = "input-bindings-demo-mobile-overlay-v1";
 const PROFILE_ID = "pages-demo-user";
+const REPOSITORY_URL = "https://github.com/moritzbrantner/input-bindings";
 
 const context = (id: string): WhenExpr => ({ op: "context", id });
 const logical = (
@@ -71,7 +72,7 @@ const registry: ActionRegistry = {
     {
       id: "global.commandPalette",
       title: "Command palette",
-      description: "Open the global command palette.",
+      description: "Search for any command by name.",
       categoryPath: ["Global"],
       repeatPolicy: "never",
       allowedDevices: ["keyboard"],
@@ -86,7 +87,7 @@ const registry: ActionRegistry = {
     {
       id: "global.search",
       title: "Open search",
-      description: "Application-wide search; focused layers may give Ctrl+F their own meaning.",
+      description: "Searches the whole app. Other parts of the app give Ctrl+F their own meaning.",
       categoryPath: ["Global"],
       repeatPolicy: "never",
       allowedDevices: ["keyboard"],
@@ -106,8 +107,7 @@ const registry: ActionRegistry = {
     {
       id: "global.showShortcuts",
       title: "Show shortcuts",
-      description:
-        "A deliberately short leader binding used to demonstrate chord-prefix conflicts.",
+      description: "Ctrl+K on its own. The timeline also starts longer shortcuts with it.",
       categoryPath: ["Global"],
       repeatPolicy: "never",
       allowedDevices: ["keyboard"],
@@ -262,7 +262,7 @@ const registry: ActionRegistry = {
     {
       id: "game.moveForward",
       title: "Move forward",
-      description: "Physical-position movement binding, independent of keyboard layout.",
+      description: "Stays on the same key position on every keyboard layout.",
       categoryPath: ["Game", "Movement"],
       repeatPolicy: "allow",
       allowedDevices: ["keyboard", "gamepad"],
@@ -290,6 +290,16 @@ const registry: ActionRegistry = {
       provenance: { source: "gameplay", version: "1" },
     },
     {
+      // Shares E with Interact on purpose, so visitors have a real conflict to settle.
+      id: "game.useItem",
+      title: "Use item",
+      categoryPath: ["Game", "Actions"],
+      repeatPolicy: "never",
+      allowedDevices: ["keyboard", "gamepad"],
+      defaults: [physical("game.useItem.default", "game.useItem", "KeyE", context("gameplay"))],
+      provenance: { source: "gameplay", version: "1" },
+    },
+    {
       id: "game.pause",
       title: "Pause game",
       categoryPath: ["Game", "System"],
@@ -301,8 +311,7 @@ const registry: ActionRegistry = {
     {
       id: "game.strongAttack",
       title: "Strong attack",
-      description:
-        "Overrides the global Ctrl+F search while gameplay is the active layer, to demonstrate context-dependent actions.",
+      description: "Uses Ctrl+F while you play, in place of the app-wide search.",
       categoryPath: ["Game", "Actions"],
       repeatPolicy: "never",
       allowedDevices: ["keyboard", "gamepad"],
@@ -337,7 +346,7 @@ const registry: ActionRegistry = {
     {
       id: "menu.close",
       title: "Close menu",
-      description: "Close the current modal menu without allowing the underlying game to react.",
+      description: "Closes the menu without the game behind it reacting.",
       categoryPath: ["Menu", "Navigation"],
       repeatPolicy: "never",
       allowedDevices: ["keyboard"],
@@ -386,33 +395,32 @@ const DEFAULT_MOBILE_OVERLAY: MobileControlsOverlay = {
 const contextScenarios: InputBindingsContextScenario[] = [
   {
     id: "global",
-    label: "Global shell",
-    description: "Only application-wide shortcuts are active.",
+    label: "Anywhere",
+    description: "Only the app-wide shortcuts work.",
     activeContexts: [],
     stack: [],
     defaultKeyboardMode: "logical",
   },
   {
     id: "editor",
-    label: "Editor focused",
-    description:
-      "An editor owns the active interaction layer while global commands remain available.",
+    label: "Editor",
+    description: "Try Ctrl+S or F2. The app-wide shortcuts work here too.",
     activeContexts: ["editorFocused"],
     stack: [{ id: "editorFocused" }],
     defaultKeyboardMode: "logical",
   },
   {
     id: "timeline",
-    label: "Timeline focused",
-    description: "Timeline chord shortcuts and navigation are active.",
+    label: "Timeline",
+    description: "Try Ctrl+K, then C, still holding Ctrl.",
     activeContexts: ["timelineFocused"],
     stack: [{ id: "timelineFocused" }],
     defaultKeyboardMode: "logical",
   },
   {
     id: "table",
-    label: "Table focused",
-    description: "Table-specific row and column commands are active.",
+    label: "Table",
+    description: "Try Delete and Ctrl+Delete.",
     activeContexts: ["tableFocused"],
     stack: [{ id: "tableFocused" }],
     defaultKeyboardMode: "logical",
@@ -420,16 +428,15 @@ const contextScenarios: InputBindingsContextScenario[] = [
   {
     id: "gameplay",
     label: "Gameplay",
-    description:
-      "Physical movement controls are active. Switch matching mode to inspect logical game shortcuts too.",
+    description: "Try W, Space and E. Switch to Letter for Escape and Ctrl+F.",
     activeContexts: ["gameplay"],
     stack: [{ id: "gameplay" }],
     defaultKeyboardMode: "physical",
   },
   {
     id: "pause-menu",
-    label: "Gameplay + modal menu",
-    description: "The menu sits above gameplay and blocks lower input layers until it closes.",
+    label: "Menu over the game",
+    description: "The open menu keeps the game from reacting. Try Escape.",
     activeContexts: ["gameplay", "menuOpen"],
     stack: [{ id: "gameplay" }, { id: "menuOpen", blocksLower: true }],
     defaultKeyboardMode: "logical",
@@ -437,12 +444,47 @@ const contextScenarios: InputBindingsContextScenario[] = [
   {
     id: "settings",
     label: "Settings menu",
-    description: "A modal settings screen with its own search field.",
+    description: "Has its own search on Ctrl+F.",
     activeContexts: ["settingsOpen"],
     stack: [{ id: "settingsOpen", blocksLower: true }],
     defaultKeyboardMode: "logical",
   },
 ];
+
+const LABS = [
+  { href: "./gestures.html", title: "Gestures", description: "Draw strokes, circles and runes." },
+  {
+    href: "./devices.html",
+    title: "Mouse and gamepad",
+    description: "One action from several devices.",
+  },
+  {
+    href: "./runtime.html",
+    title: "Runtime",
+    description: "Watch key presses, holds and sequences being handled.",
+  },
+  { href: "./conflicts.html", title: "Conflicts", description: "Every kind of shared shortcut." },
+  {
+    href: "./platform.html",
+    title: "Browser and system shortcuts",
+    description: "Which keys are already taken outside the app.",
+  },
+  {
+    href: "./persistence.html",
+    title: "Saved settings",
+    description: "Presets and settings from older versions.",
+  },
+];
+
+/** Reports whether the browser kept the value; private windows can refuse. */
+function store(key: string, value: unknown): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function loadProfile(): Profile {
   try {
@@ -534,6 +576,7 @@ function App() {
   const [lastAction, setLastAction] = useState("None");
   const [motionPermission, setMotionPermission] = useState<MotionPermissionState | "idle">("idle");
   const [gyroEnabled, setGyroEnabled] = useState(false);
+  const [saved, setSaved] = useState(true);
 
   const analogController = useMemo(
     () =>
@@ -570,12 +613,12 @@ function App() {
   }, [analogController, gyroEnabled]);
 
   const updateProfile = (next: Profile) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setSaved(store(STORAGE_KEY, next));
     setProfile(next);
   };
 
   const updateMobileOverlay = (next: MobileControlsOverlay) => {
-    localStorage.setItem(MOBILE_OVERLAY_STORAGE_KEY, JSON.stringify(next));
+    setSaved(store(MOBILE_OVERLAY_STORAGE_KEY, next));
     setMobileOverlay(next);
   };
 
@@ -589,20 +632,24 @@ function App() {
     <main className="site-shell">
       <header className="site-header">
         <div>
-          <p className="site-eyebrow">input-bindings / GitHub Pages dogfood</p>
-          <h1>Reusable controls settings workbench</h1>
+          <p className="site-eyebrow">input-bindings</p>
+          <h1>Shortcut settings for apps and games</h1>
           <p>
-            A default settings surface for editors, games, tables, and web applications: manage
-            semantic actions as a list, inspect desktop keyboard placement, or arrange touch
-            controls directly on a mobile overlay.
+            Apps and games can reuse this screen to let people change their shortcuts and touch
+            buttons. Try it: choose Edit on any action and press a new key. One conflict is there on
+            purpose: Interact and Use item both use E.
+          </p>
+          <p className={saved ? undefined : "site-error"} role="status">
+            {saved
+              ? "Your changes are saved in this browser."
+              : "This browser blocks saving, so your changes are lost when you close the page."}
           </p>
         </div>
-        <a href="https://github.com/moritzbrantner/input-bindings">Repository</a>
+        <nav className="site-links" aria-label="Project">
+          <a href={REPOSITORY_URL}>Source on GitHub</a>
+          <a href={`${REPOSITORY_URL}/blob/main/CONSUMERS.md`}>Use it in your app</a>
+        </nav>
       </header>
-      <p className="site-note">
-        Width only changes the compact layout. Touch-capable environments add the editable mobile
-        overlay, while keyboard configuration and preview stay available independently.
-      </p>
       <InputBindingsWorkbench
         registry={registry}
         profile={profile}
@@ -623,7 +670,7 @@ function App() {
           }
         }}
       />
-      <section className="site-mobile-input-status" aria-label="Live mobile input">
+      <section className="site-mobile-input-status" aria-label="What the app receives">
         <div>
           <strong>Move</strong>
           <output aria-label="Move axis">{formatAxis(analogValues["game.move"])}</output>
@@ -642,11 +689,21 @@ function App() {
           </button>
           <span>
             {motionPermission === "idle"
-              ? "Motion permission is requested only from this explicit action."
+              ? "Turn the phone to look around. Your browser may ask for permission first."
               : `Motion permission: ${motionPermission}`}
           </span>
         </div>
       </section>
+      <footer className="site-footer">
+        <h2>Other demos from this project</h2>
+        <ul>
+          {LABS.map((lab) => (
+            <li key={lab.href}>
+              <a href={lab.href}>{lab.title}</a> {lab.description}
+            </li>
+          ))}
+        </ul>
+      </footer>
     </main>
   );
 }

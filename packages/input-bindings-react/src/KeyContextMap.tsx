@@ -1,7 +1,8 @@
 import type { ActionDefinition, Binding } from "@moritzbrantner/input-bindings";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useContext, useId, useMemo, useState } from "react";
 
-import { formatSequence, formatStroke } from "./model.ts";
+import { displaySequence, displayStroke, usesKeyPosition } from "./display.ts";
+import { WorkbenchContext } from "./workbench-context.ts";
 import {
   buildKeyContextMap,
   filterKeyContextMap,
@@ -19,8 +20,8 @@ export type KeyContextMapProps = {
 };
 
 const SHADOW_LABELS: Record<KeyContextShadowReason, string> = {
-  blockedByModal: "blocked by modal layer",
-  lowerContextLayer: "lower context layer",
+  blockedByModal: "blocked by the open menu or dialog",
+  lowerContextLayer: "behind the active part of the app",
   lowerRank: "lower priority",
 };
 
@@ -45,21 +46,17 @@ export function KeyContextMap({ bindings, scenarios, actions }: KeyContextMapPro
     <section className="ib-keymap" aria-labelledby="ib-keymap-title">
       <div className="ib-section-heading">
         <div>
-          <p className="ib-workbench-eyebrow">Key map</p>
-          <h2 id="ib-keymap-title">What each input does in each context</h2>
-          <p>
-            Every bound input branches into the declared contexts and the action the resolver
-            selects there, including stack overrides and modal blocking.
-          </p>
+          <h2 id="ib-keymap-title">Which keys are taken</h2>
+          <p>Open a shortcut to see what it does in each part of the app.</p>
         </div>
         <span>
-          {visible.length} of {tree.length} input{tree.length === 1 ? "" : "s"}
+          {visible.length} of {tree.length} shortcut{tree.length === 1 ? "" : "s"}
         </span>
       </div>
 
       <div className="ib-keymap-toolbar">
         <label htmlFor={filterId}>
-          Find an input or action
+          Find a key or action
           <input
             id={filterId}
             type="search"
@@ -74,14 +71,14 @@ export function KeyContextMap({ bindings, scenarios, actions }: KeyContextMapPro
             checked={onlyVarying}
             onChange={(event) => setOnlyVarying(event.target.checked)}
           />
-          Only inputs whose action depends on context
+          Only shortcuts that change with the part of the app
         </label>
       </div>
 
       {visible.length === 0 ? (
-        <p className="ib-keymap-empty">No bound input matches.</p>
+        <p className="ib-keymap-empty">No shortcut matches.</p>
       ) : (
-        <ul className="ib-keymap-tree" aria-label="Inputs by context">
+        <ul className="ib-keymap-tree" aria-label="Shortcuts by context">
           {visible.map((node) => (
             <KeyContextNodeView
               key={`${node.id}:${filtering}`}
@@ -105,20 +102,26 @@ function KeyContextNodeView({
   open: boolean;
   titleOf: (action: string) => string;
 }) {
+  const layoutLabels = useContext(WorkbenchContext)?.layoutLabels;
   const last = node.sequence.at(-1);
   const label =
-    node.sequence.length > 1 && last ? `then ${formatStroke(last)}` : formatSequence(node.sequence);
+    node.sequence.length > 1 && last
+      ? `then ${displayStroke(last, layoutLabels)}`
+      : displaySequence(node.sequence, layoutLabels);
   return (
     <li className="ib-keymap-node">
       <details open={open}>
         <summary>
           <kbd>{label}</kbd>
-          <span className="ib-keymap-summary">{summarize(node)}</span>
+          <span className="ib-keymap-summary">
+            {summarize(node, titleOf)}
+            {usesKeyPosition(node.sequence) ? " · matched by key position" : ""}
+          </span>
         </summary>
         {node.branches.length > 0 && (
           <ul
             className="ib-keymap-branches"
-            aria-label={`${formatSequence(node.sequence)} by context`}
+            aria-label={`${displaySequence(node.sequence, layoutLabels)} by context`}
           >
             {node.branches.map((branch) => (
               <BranchView key={branch.scenarioId} branch={branch} titleOf={titleOf} />
@@ -126,7 +129,7 @@ function KeyContextNodeView({
           </ul>
         )}
         {node.children.length > 0 && (
-          <ul className="ib-keymap-tree ib-keymap-children" aria-label="Chord continuations">
+          <ul className="ib-keymap-tree ib-keymap-children" aria-label="Next keys">
             {node.children.map((child) => (
               <KeyContextNodeView key={child.id} node={child} open={open} titleOf={titleOf} />
             ))}
@@ -152,18 +155,13 @@ function BranchView({
         →
       </span>
       <span className="ib-keymap-outcome">
-        {outcome.kind === "action" && (
-          <>
-            <strong>{titleOf(outcome.action)}</strong>
-            <code>{outcome.action}</code>
-          </>
-        )}
+        {outcome.kind === "action" && <strong>{titleOf(outcome.action)}</strong>}
         {outcome.kind === "ambiguous" && (
-          <strong>Ambiguous: {outcome.actions.map(titleOf).join(", ")}</strong>
+          <strong>Conflict: {outcome.actions.map(titleOf).join(", ")}</strong>
         )}
         {outcome.kind === "chord" && (
           <strong>
-            Waits for the next input
+            Waits for the next key
             {outcome.exactActions.length > 0
               ? `, otherwise ${outcome.exactActions.map(titleOf).join(", ")}`
               : ""}
@@ -172,7 +170,7 @@ function BranchView({
         {outcome.kind === "none" && <span>Nothing</span>}
         {branch.shadowed.length > 0 && (
           <small>
-            Shadowed:{" "}
+            Not here:{" "}
             {branch.shadowed
               .map((entry) => `${titleOf(entry.action)} (${SHADOW_LABELS[entry.reason]})`)
               .join(", ")}
@@ -183,14 +181,15 @@ function BranchView({
   );
 }
 
-function summarize(node: KeyContextNode): string {
+function summarize(node: KeyContextNode, titleOf: (action: string) => string): string {
   if (node.branches.length === 0) {
-    return "unreachable: the leader never waits in these contexts";
+    return "Never reached: the first key does something else";
   }
-  const distinct = keyContextActions(node).length;
-  if (distinct > 0) {
-    const contexts = node.branches.length;
-    return `${distinct} action${distinct === 1 ? "" : "s"} across ${contexts} context${contexts === 1 ? "" : "s"}`;
+  const actions = keyContextActions(node);
+  if (actions.length > 0) {
+    return actions.map(titleOf).join(", ");
   }
-  return node.children.length > 0 ? "chord leader" : "no action in these contexts";
+  return node.children.length > 0
+    ? `First key for ${[...new Set(node.children.flatMap(keyContextActions))].map(titleOf).join(", ")}`
+    : "Does nothing in these parts of the app";
 }

@@ -125,7 +125,7 @@ function App() {
     <main className="site-shell runtime-shell">
       <header className="site-header">
         <div>
-          <p className="site-eyebrow">input-bindings / runtime controller dogfood</p>
+          <p className="site-eyebrow">input-bindings / runtime lab</p>
           <h1>Runtime input controller</h1>
           <p>
             This page attaches one browser adapter to one normalized runtime controller. The

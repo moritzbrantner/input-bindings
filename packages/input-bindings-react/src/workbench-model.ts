@@ -163,6 +163,59 @@ function assessConflictTrace(
   };
 }
 
+export type ConflictTriage = {
+  /** Clashes the user has to settle: the app cannot tell which action was meant. */
+  attention: Conflict[];
+  /** Overlaps that already have a clear outcome. */
+  settled: Conflict[];
+};
+
+/**
+ * Splits conflicts by whether they leave the user a decision. An equal-rank overlap is only ruled
+ * out when the application declared scenarios that cover its contexts and none is ambiguous.
+ */
+export function triageConflicts(
+  bindings: readonly Binding[],
+  conflicts: readonly Conflict[],
+  declaredScenarios: readonly InputBindingsContextScenario[] | null,
+): ConflictTriage {
+  const covered = new Set(
+    (declaredScenarios ?? []).flatMap((scenario) => [...scenarioContextFacts(scenario)]),
+  );
+  const assessments = declaredScenarios
+    ? assessConflictsInScenarios(bindings, conflicts, declaredScenarios)
+    : [];
+  const attention: Conflict[] = [];
+  const settled: Conflict[] = [];
+  conflicts.forEach((conflict, index) => {
+    const group = needsDecision(conflict, assessments[index] ?? [], covered) ? attention : settled;
+    group.push(conflict);
+  });
+  return { attention, settled };
+}
+
+function needsDecision(
+  conflict: Conflict,
+  assessments: readonly ConflictScenarioAssessment[],
+  covered: ReadonlySet<string>,
+): boolean {
+  switch (conflict.kind) {
+    case "duplicate":
+    case "overrideExact":
+    case "chordPrefix":
+      return false;
+    case "potentialExact":
+    case "potentialPrefix":
+      return true;
+    case "ambiguousExact":
+      return (
+        assessments.length === 0 ||
+        assessments.some((assessment) => assessment.outcome === "ambiguous") ||
+        !(conflict.witnessContexts ?? []).every((context) => covered.has(context))
+      );
+  }
+}
+
 export function prettyContextLabel(value: string): string {
   return value
     .replace(/[._-]+/gu, " ")

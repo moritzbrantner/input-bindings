@@ -17,7 +17,11 @@ The workbench exposes **List / Keyboard** wherever keyboard configuration is mea
 - Search by action name, id, description, provenance, or shortcut.
 - Filter by category, context, device, customization state, conflict state, or a recorded shortcut.
 - Inspect and edit multiple bindings per action.
-- Disable and reset individual actions or reset the complete profile.
+- Remove and reset individual actions, or reset the complete profile after a confirmation. Every change is announced and can be undone.
+- Group actions by their top category and show readable keys and contexts ("Ctrl+F", "Editor focused"); ids and provenance stay behind **More**.
+- Opening the recorder starts listening at once. The first key replaces the old shortcut; several keys in a row are opt-in. Escape cancels, Tab leaves, and focus returns to the button that opened it.
+- When the new shortcut is taken, name the action that has it and offer to replace it or keep both.
+- Say when the browser or system keeps the shortcut for itself.
 - Explain internal conflicts next to affected bindings without turning conflict repair into the browsing task.
 - Keep import/export and migration diagnostics visible rather than silently reinterpreting configuration.
 
@@ -25,7 +29,7 @@ The workbench exposes **List / Keyboard** wherever keyboard configuration is mea
 
 - Show the same shortcut configuration spatially on a keyboard.
 - Let the user select an occupied key and preserve the corresponding action/binding selection.
-- Expose ordinary edit, disable, add, and reset controls for the selected shortcut instead of making the keyboard a read-only dead end.
+- Expose ordinary edit, remove, add, and reset controls for the selected shortcut instead of making the keyboard a read-only dead end.
 - Let filters and keyboard scope narrow what is emphasized without changing binding authority.
 - Distinguish logical bindings from physical-position bindings in the underlying semantics.
 
@@ -55,6 +59,7 @@ This is the explicit review-and-repair surface.
 - Apply the chosen operation through ordinary profile deltas so conflict repair does not become a second persistence model.
 - Show Boolean-context witnesses from static conflict analysis.
 - Re-evaluate the conflicting inputs against consumer-supplied context-stack scenarios, distinguishing a theoretical Boolean overlap from an overlap that remains ambiguous at runtime.
+- Count and list first only the overlaps that need a decision. Overlaps that the declared scenarios, priority, or a chord wait already settle stay in a closed group below. Without declared scenarios, or when they leave out a context, an ambiguous overlap always counts.
 - Make modal or higher-layer ordering visible rather than encouraging users to "repair" an overlap the application already resolves intentionally.
 
 The conflict analyzer remains conservative when no runtime stack is known; application scenarios add evidence without becoming a global assumption in core semantics.
@@ -63,7 +68,8 @@ The conflict analyzer remains conservative when no runtime stack is known; appli
 
 This is the interactive confidence/debugging view.
 
-- The user explicitly starts preview capture.
+- The user explicitly starts preview capture. Tab always moves from the capture panel to its buttons.
+- The result comes first; the resolver evidence below sits in a closed section.
 - Physical keys light up while they are held.
 - The same normalized stroke and ordered-context resolver used by runtime semantics determines the result.
 - Chord prefixes visibly enter a waiting state.

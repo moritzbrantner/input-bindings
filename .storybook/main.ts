@@ -11,6 +11,11 @@ const aliases = {
     root,
     "packages/input-bindings-runtime/src/index.ts",
   ),
+  // Before the package itself, because the first matching prefix wins.
+  "@moritzbrantner/input-bindings-web/platform-conflicts": path.resolve(
+    root,
+    "packages/input-bindings-web/src/platformCatalog.ts",
+  ),
   "@moritzbrantner/input-bindings-web": path.resolve(
     root,
     "packages/input-bindings-web/src/index.ts",
